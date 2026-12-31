@@ -169,17 +169,17 @@ const mondays=(from,n,x)=>Array.from({length:n+1},(_,i)=>i).filter(i=>n<13?i%2==
 const plot=(id,cls,title,now,alt,inner,axis,names)=>`<figure class="${cls}${names?' named':''}" ${id?`data-chart="${esc(id)}" tabindex="0"`:''} data-k="c${esc(id)}" role="group" aria-label="${esc(alt)}"><figcaption class="hd"><span title="${esc(title)}">${esc(title)}</span>${now?`<b>${now}</b>`:''}</figcaption><div class="c">${names?`<span class="yl">${names[0]}</span>`:''}${inner}<i class="guide" hidden></i><span class="tip" aria-live="polite" hidden></span></div>${axis}${names?`<p class="xl">${names[1]}</p>`:''}</figure>`;
 const svg=(H,inner)=>`<svg viewBox="0 0 480 ${H}" preserveAspectRatio="none" aria-hidden="true">${inner}</svg>`;
 // One value a day, with a 7-day average over the last 30 days.
-function trend(id,title,pts,unit,names){
+function trend(id,title,pts,unit){
   pts=pts.filter(p=>p.d<=today).sort((a,b)=>a.d<b.d?-1:1);
   const avg=d=>mean(pts.filter(p=>p.d<=d&&p.d>plus(d,-7)).map(p=>p.v)),first=pts.find(p=>p.d>=plus(today,-29))?.d;
-  if(!first){const T=names?[4,8]:[],Y=scale(0,10,14,120);return plot('','',title,'<span class="dim">No data yet</span>',title+', no data yet',svg(120,T.map(t=>S(`M0 ${Y(t)}H480`,'rule',1)).join(''))+yAxis(T,Y,120),xAxis(names?mondays(plus(today,-6),6,i=>i/6):[]),names)}
+  if(!first)return plot('','',title,'<span class="dim">No data yet</span>',title+', no data yet',svg(120,''),xAxis([]));
   const to=today>plus(first,6)?today:plus(first,6),n=gap(first,to),x=i=>i/n,X=d=>gap(first,d)/n*480,raw=pts.filter(p=>p.d>=first),line=[];
   for(let d=first;d<=today;d=plus(d,1)){const a=avg(d);if(a!=null)line.push([d,a])}
   const vals=raw.map(p=>p.v).concat(line.map(l=>l[1])),lo=Math.min(...vals),hi=Math.max(...vals),Y=scale(lo,hi,14,104),now=line.at(-1)?.[1];
   charts[id]={n:gap(first,today)+1,x,read:i=>{const d=plus(first,i),p=pts.find(p=>p.d===d),a=avg(d);return`${fmt(d)}: ${p?one(p.v):'no entry'}${a==null?'':`, avg ${one(a)}`}`}};
   const T=steps(lo,hi);
   return plot(id,'',`${title} (${pl(n+1,'day')})`,`${one(now)} ${unit}`,`${title}, 7-day average ${one(now)} ${unit}. Use the arrow keys to read each day.`,
-    svg(120,T.map(t=>S(`M0 ${Y(t)}H480`,'rule',1)).join('')+S(pathOf(raw.map(p=>[X(p.d),Y(p.v)])),'raw',raw.length>1?1.25:4)+S(pathOf(line.map(l=>[X(l[0]),Y(l[1])])),'ink',line.length>1?2.25:6))+yAxis(T,Y,120),xAxis(mondays(first,n,x)),names);
+    svg(120,T.map(t=>S(`M0 ${Y(t)}H480`,'rule',1)).join('')+S(pathOf(raw.map(p=>[X(p.d),Y(p.v)])),'raw',raw.length>1?1.25:4)+S(pathOf(line.map(l=>[X(l[0]),Y(l[1])])),'ink',line.length>1?2.25:6))+yAxis(T,Y,120),xAxis(mondays(first,n,x)));
 }
 // Weight and reps share one chart: same dates, weight in the upper band and reps in the lower one, each with its own scale.
 function lift(x,from){
@@ -200,14 +200,18 @@ function lifts(g){
   return names.map((k,i)=>{const a=xs.filter(x=>x.group===k).sort((p,q)=>q.log.length-p.log.length);
     return a.length?`<details data-k="w${esc(k)}" ${i?'':'open'}><summary>${esc(k)}</summary><div class="lifts">${a.map(x=>lift(x,from)).join('')}</div></details>`:''}).join('')+`<div class="hd">${btn('csv',g.id,'Import Strong CSV')}<span class="dim">Lifts up to ${fmt(last)}</span></div>`;
 }
-function stages(){
-  const from=plus(today,-13),xs=Array.from({length:14},(_,i)=>list('sleep').find(x=>x.id===plus(from,i))),got=xs.filter(Boolean);if(!got.length)return'';
-  const top=Math.max(...got.map(x=>asleep(x)+num(x.awake)))*1.05,x=i=>(i+.5)/14,T=[4,8].filter(t=>t<top);
-  charts.st={n:14,x,read:i=>`${fmt(plus(from,i))}: ${xs[i]?STAGES.map(([k,n])=>n+' '+one(num(xs[i][k]))).join('\n'):'no entry'}`.replace(': Deep',':\nDeep')};
-  return plot('st','st','Sleep stages (14 days)','','Sleep stages for the last 14 nights. Use the arrow keys to read each night.',
-    `${T.map(t=>`<i class="g" style="bottom:${t/top*100}%"></i>`).join('')}<div class="bars">${xs.map(x=>`<div>${x?STAGES.map(([k,,c])=>`<i style="height:${num(x[k])/top*100}%;background:var(--${c})"></i>`).reverse().join(''):''}</div>`).join('')}</div>${yAxis(T,t=>top-t,top)}`,
-    xAxis(mondays(from,13,x)),['Hours','Date'])
-    .replace('</figure>',`<div class="key">${STAGES.map(([,n,c])=>`<span><i style="background:var(--${c})"></i>${n}</span>`).join('')}</div></figure>`);
+// The two sleep charts, one bar a night over the same 14 days, with the same width and scale, so a night sits in the same place in both.
+function nights(){
+  const from=plus(today,-13),xs=Array.from({length:14},(_,i)=>find('sleep',plus(from,i))),got=xs.filter(Boolean),x=i=>(i+.5)/14;
+  const top=Math.max(8,...got.map(x=>asleep(x)+num(x.awake)))*1.05,T=[4,8];
+  const chart=(id,title,now,alt,parts,read,key='')=>{
+    charts[id]={n:14,x,read:i=>`${fmt(plus(from,i))}: ${xs[i]?read(xs[i]):'no entry'}`};
+    return plot(id,'st',title+' (14 days)',now,alt+' for the last 14 nights. Use the arrow keys to read each night.',
+      `${T.map(t=>`<i class="g" style="bottom:${t/top*100}%"></i>`).join('')}<div class="bars">${xs.map(x=>`<div>${x?parts(x).map(([v,c])=>`<i style="height:${v/top*100}%;background:var(--${c})"></i>`).join(''):''}</div>`).join('')}</div>${yAxis(T,t=>top-t,top)}`,
+      xAxis(mondays(from,13,x)),['Hours','Date']).replace('</figure>',key+'</figure>')};
+  return chart('zz','Hours asleep',got.length?`${one(mean(got.map(asleep)))} h a night`:'<span class="dim">No data yet</span>','Hours asleep',x=>[[asleep(x),'ink']],x=>one(asleep(x))+' h')
+    +(got.length?chart('st','Sleep stages','','Sleep stages',x=>STAGES.map(([k,,c])=>[num(x[k]),c]).reverse(),x=>'\n'+STAGES.map(([k,n])=>n+' '+one(num(x[k]))).join('\n'),
+      `<div class="key">${STAGES.map(([,n,c])=>`<span><i style="background:var(--${c})"></i>${n}</span>`).join('')}</div>`):'');
 }
 
 /* ---- goals ---- */
@@ -269,7 +273,7 @@ function goalCard(g,b,ev){
   if(g.mode==='pieces')c=subgoals(g,own.filter(e=>e.kind!=='bonus'));
   if(g.mode==='streak'){const l=lifts(g);c=(l?`<ul>${tasks(g).map(t=>`<li>${check(`data-do="flip" data-goal="${esc(g.id)}" data-task="${esc(t.id)}" data-k="f${esc(g.id+t.id)}"`,list('ticks').some(x=>x.goal===g.id&&x.task===t.id&&x.date===view),`${g.plan&&planned(g)?planned(g)+' workout':t.name} done ${view===today?'today':fmt(view)}`)}</li>`).join('')}</ul>`+routine(g)+l:adders(g))}
   if(g.mode==='weight')c=`<ul><li>${dayCheck(g,checks(g)[0])}</li></ul><div class="cols"><div>${food(g)}</div><div>${weigh(view)}${trend('kg','Weight',pts('weight',q=>num(q.kg)),'kg')}</div></div>`;
-  if(g.mode==='sleep')c=daily(g)+`<div class="cols">${trend('zz','Hours asleep',pts('sleep',asleep),'h a night',['Hours','Date'])}${stages()}</div>`;
+  if(g.mode==='sleep')c=daily(g)+`<div class="cols">${nights()}</div>`;
   const wide=g.mode==='pieces'||g.mode==='weight'||g.mode==='sleep'||c.includes('class="lifts"');
   const edit=btn('goal',g.id,'Edit','plain ed','Edit '+g.name);let top;
   if(checks(g).length>1)top=`<div class="top bare"><div><h2>${esc(g.name)}</h2></div>${edit}</div>`;
