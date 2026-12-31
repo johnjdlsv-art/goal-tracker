@@ -436,7 +436,9 @@ $('d-now').onclick=()=>{view=today;draw()};
 $('undo').onclick=()=>{$('toast').hidden=true;undoFn?.()};
 setInterval(()=>{const k=key(new Date());if(!test&&k!==today){if(view===today)view=k;today=k;draw()}else tick()},1000);
 
-/* ---- Strong export: adds its workouts to lifts/<id>, and checks off each workout day of this block ---- */
+/* ---- Strong export: puts its workouts in lifts/<id>, and checks off each workout day since tracking began ----
+   Only exercises done in the last 3 workouts of a type (Push, Pull, Abs) get a graph. The others keep their
+   history but are hidden, and come back once they are in one of the last 3 again. */
 function rows(text){ // CSV or semicolon file to arrays of cells, quotes respected
   text=text.replace(/^\uFEFF/,'');const head=text.slice(0,text.indexOf('\n')),sep=head.split(';').length>head.split(',').length?';':',',out=[[]];let c='',q=false;
   for(let i=0;i<text.length;i++){const x=text[i];
@@ -448,30 +450,36 @@ function rows(text){ // CSV or semicolon file to arrays of cells, quotes respect
 function readStrong(text){
   const[h,...body]=rows(text),at=n=>h.findIndex(x=>x.trim().toLowerCase().startsWith(n)),D=at('date'),W=at('workout name'),E=at('exercise name'),O=at('set order'),K=at('weight'),R=at('reps');
   if([D,W,E,O,K,R].some(i=>i<0))return null;
-  const kg=/kg/i.test(h[K]),ex={},days=new Set();
+  const kg=/kg/i.test(h[K]),ex={},days=new Set(),latest={};
   for(const r of body){const d=(r[D]||'').slice(0,10);if(!/^\d{4}-\d\d-\d\d$/.test(d)||!/^\d+$/.test(r[O]||''))continue;days.add(d);
-    const x=ex[r[E].trim()]??={sets:{},groups:{}},g=r[W].replace(/\(.*?\)/g,'').trim()||'Other';x.groups[g]=(x.groups[g]||0)+(/workout/i.test(g)?.001:1);
+    const name=r[E].trim(),x=ex[name]??={sets:{},groups:{}},g=r[W].replace(/\(.*?\)/g,'').trim()||'Other',auto=/workout/i.test(g);x.groups[g]=(x.groups[g]||0)+(auto?.001:1);
+    // "Abs " and "Abs (Triceps)" are both Abs. "Evening Workout" is only the name Strong gives an unnamed one.
+    if(!auto)((latest[g]??={})[r[D]]??=new Set).add(name);
     (x.sets[d]??=[]).push([num(r[K])*(kg?2.20462:1),num(r[R])])}
-  return days.size?{days,ex}:null;
+  return days.size?{days,ex,latest}:null;
 }
+const GRAPHS=3; // how many of a type's last workouts count
 async function importStrong(file,goal){
   let f=null;try{f=readStrong(await file.text())}catch{}
   if(!f){say("That file doesn't look like a Strong export. Nothing was changed.");return}
-  const had=new Set(list('lifts').flatMap(x=>x.log.map(l=>l.d))),jobs=[],r1=n=>Math.round(n*10)/10;
-  for(const[name,x]of Object.entries(f.ex)){
-    const old=list('lifts').find(l=>l.name===name),by=Object.fromEntries((old?.log||[]).map(l=>[l.d,l]));
-    if(old?.hidden)continue; // taken off the page on purpose
-    let news=!old;
-    for(const[d,s]of Object.entries(x.sets)){const l={d,w:r1(mean(s.map(q=>q[0]))),r:r1(mean(s.map(q=>q[1])))},was=by[d];if(!was||Math.abs(was.w-l.w)>.11||Math.abs(was.r-l.r)>.11){by[d]=l;news=true}}
-    if(!news)continue;
-    const log=Object.values(by).sort((a,b)=>a.d<b.d?-1:1);
-    const group=old?.group||Object.entries(x.groups).sort((a,b)=>b[1]-a[1])[0][0],id=old?.id||name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'exercise';
-    jobs.push(['lifts/'+id,{goal,name,group,log}])}
+  const mine=list('lifts').filter(x=>x.goal===goal),had=new Set(mine.flatMap(x=>x.log.map(l=>l.d))),jobs=[],r1=n=>Math.round(n*10)/10;
+  const ds=[...f.days].sort(),first=ds[0],last=ds.at(-1),newest=[...had].sort().at(-1)||'',same=(a,b)=>a&&b&&Math.abs(a.w-b.w)<=.11&&Math.abs(a.r-b.r)<=.11;
+  const shown=Object.entries(f.latest).map(([g,by])=>{const at=Object.keys(by).sort().slice(-GRAPHS);return{g,at:at.at(-1),names:new Set(at.flatMap(d=>[...by[d]]))}}).sort((a,b)=>a.at<b.at?1:-1),rule=shown.length&&plus(last,1)>=newest; // an older file changes no graphs
+  for(const name of new Set([...Object.keys(f.ex),...mine.map(x=>x.name)])){
+    const x=f.ex[name],old=mine.find(l=>l.name===name),got=Object.entries(x?.sets||{}).map(([d,s])=>({d,w:r1(mean(s.map(q=>q[0]))),r:r1(mean(s.map(q=>q[1])))}));
+    // The file holds every workout in its dates, so it replaces those. Strong dates workouts by the phone's time zone,
+    // and an export from another zone can put the same workout one day off.
+    const end=got.find(l=>l.d===last),keep=(old?.log||[]).filter(l=>!x||l.d<first||l.d>last&&!(l.d===plus(last,1)&&same(l,end)));
+    const log=keep.concat(got).sort((a,b)=>a.d<b.d?-1:1),ins=shown.filter(l=>l.names.has(name)),at=ins.find(l=>l.g===old?.group)||ins[0]; // stays with its type while it can
+    const group=rule&&at?at.g:old?.group||Object.entries(x.groups).sort((a,b)=>b[1]-a[1])[0][0],hidden=rule?!at:!!old?.hidden;
+    if(old&&old.group===group&&!!old.hidden===hidden&&old.log.length===log.length&&log.every((l,i)=>l.d===old.log[i].d&&same(l,old.log[i])))continue;
+    const id=old?.id||name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'exercise';
+    jobs.push(['lifts/'+id,{goal,name,group,log,...(hidden?{hidden:true}:{})}])}
   const t=tasks(find('goals',goal)||{})[0],done=t?[...f.days].filter(d=>d>=block().start&&d<=today&&!list('ticks').some(x=>x.goal===goal&&x.task===t.id&&x.date===d)):[];
   for(const d of done)jobs.push([`ticks/${d}~${goal}~${t.id}`,{goal,task:t.id,date:d}]);
   for(const[p,o]of jobs)if(!await save(p,r=>r.set(o)))return;
-  const fresh=[...f.days].filter(d=>!had.has(d)).length;
-  say(fresh||jobs.length?`${pl(fresh,'new workout')} added from Strong${done.length?`, ${done.length} checked off`:''}`:'Your lifts are already up to date');
+  const fresh=ds.filter(d=>d>newest).length;
+  say(jobs.length?`${fresh?pl(fresh,'new workout')+' added':'Lifts updated'} from Strong${done.length?`, ${done.length} checked off`:''}`:'Your lifts are already up to date');
 }
 $('csv').onchange=()=>{const f=$('csv').files[0],g=$('csv').dataset.goal;$('csv').value='';if(f)importStrong(f,g)};
 
