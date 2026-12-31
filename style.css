@@ -78,3 +78,7 @@ h1{font-size:22px}h2{font-size:23px;font-weight:500}#clock b{font-size:clamp(34p
 /* --k runs from 0 to 1 with the streak: a dim bronze number turns into bright, glowing amber */
 .run{color:color-mix(in oklab,#ffb52e calc(100%*var(--k)),#7d6a50);text-shadow:0 0 calc(4px + 10px*var(--k)) rgb(255 170 40/calc(.75*var(--k))),0 0 calc(10px + 34px*var(--k)) rgb(255 150 20/calc(.65*var(--k))),0 0 calc(20px + 80px*var(--k)) rgb(255 140 10/calc(.5*var(--k)))}
 .run.none{color:var(--g1)}
+.top.bare{min-height:0}.daily{margin-bottom:28px}.daily .top{margin:0}.daily small{display:block;margin-top:3px}
+.named .c,.named .ax{margin-left:44px}.named .y,.st.named .y{left:-6px;transform:translate(-100%,-50%)}.named .key{margin-left:44px}
+.yl{position:absolute;left:-44px;top:50%;font-size:15px;line-height:1;color:var(--dim);writing-mode:vertical-rl;transform:translateY(-50%) rotate(180deg)}.xl{text-align:center;font-size:15px;line-height:1.2;color:var(--dim);margin-left:44px}
+.weigh{margin-bottom:22px}.weigh label{font-size:16px;color:var(--dim)}.weigh input{font-size:20px;color:var(--ink)}#quick .weigh{padding-top:14px}#quick .weigh .main{min-height:44px;min-width:44px}

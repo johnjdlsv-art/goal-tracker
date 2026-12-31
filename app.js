@@ -6,17 +6,17 @@
                    "weight"  days in a row with the daily food targets (macros) met, and weight as a trend
                    "streak"  finishing every session in a week grows a weekly streak
                    A "streak" goal may have a plan: days, 7 workout names from Sunday ("" is rest), and
-                   workouts {name:[{id: a lifts id, sets}]}; the day's exercises show with their latest weights
+                   workouts {name:[{id: a lifts id, sets}]}; only the day's workout name shows
                    "sleep"   nights in a row asleep on time (bed), and hours against a target
-                   "weight" and "sleep" also keep a daily streak: food targets met, asleep on time
+                   "weight" and "sleep" also keep a daily streak: food targets met, asleep on time, enough hours asleep
    miles/<id>      subgoals: goal, title, note, due, pts (bonus), and pieces [{t,done}]
    ticks/<date>~<goal>~<task>   one session on one day; repeats that day end in ~2, ~3 and so on.
-                   Task "macros" (weight goal) or "ontime" (sleep goal) is that day's check, ticked by hand
+                   Tasks "macros" (weight goal), "ontime" and "hours" (sleep goal) are that day's checks, ticked by hand
    lifts/<id>      one exercise from Strong: goal, name, group (Push, Pull, Abs) log [{d,w,r}] and hidden,
                    the mean weight in lb and mean reps of that day's sets
    Written by devices, not typed on this page:
    food/<date>     kcal, protein, carbs, fat (AI glasses)
-   weight/<date>   kg (AI glasses)
+   weight/<date>   kg, typed on the page or from a device
    sleep/<date>    hours of deep, core, rem and awake, and start, the time asleep as "HH:MM" (Apple Watch);
                    the date is the morning you woke up
    short/<id>      short-term goals, which belong to no other goal
@@ -56,13 +56,16 @@ const asleep=x=>num(x.deep)+num(x.core)+num(x.rem);
 const mins=t=>{const[h,m]=String(t||'').split(':').map(Number);return Number.isFinite(h)&&Number.isFinite(m)?(h<12?h+24:h)*60+m:null}; // after midnight counts as the same night
 // Daily checks: filled in from the devices, or ticked by hand when a device sent nothing.
 const allMet=(g,x)=>!!x&&FOOD.every(([k])=>num(g.macros?.[k])>0&&num(x[k])>=num(g.macros[k]));
-const CHECKS={weight:{task:'macros',pts:4,name:()=>'Met macros'},sleep:{task:'ontime',pts:1,name:g=>`Asleep by ${clock(mins(g.bed)).replace(':00','')}`}};
-const ticked=(g,d)=>list('ticks').some(x=>x.goal===g.id&&x.task===CHECKS[g.mode].task&&x.date===d);
-const fromDevice=(g,d)=>g.mode==='weight'?allMet(g,list('food').find(x=>x.id===d)):list('sleep').some(x=>x.id===d&&onTime(g,x));
-const hit=(g,d)=>ticked(g,d)||fromDevice(g,d);
+// Daily checks, each with its own streak. on: a device's entry for the day meets it without a tick.
+const CHECKS={weight:[{task:'macros',name:()=>'Met macros',on:(g,d)=>allMet(g,find('food',d))}],
+  sleep:[{task:'ontime',name:g=>`Asleep by ${clock(mins(g.bed)).replace(':00','')}`,on:(g,d)=>{const x=find('sleep',d);return!!x&&onTime(g,x)}},
+    {task:'hours',name:g=>`Slept at least ${pl(num(g.target),'hour')}`,on:(g,d)=>{const x=find('sleep',d);return!!x&&asleep(x)>=num(g.target)}}]};
+const checks=g=>CHECKS[g.mode]||[];
+const ticked=(g,c,d)=>list('ticks').some(x=>x.goal===g.id&&x.task===c.task&&x.date===d);
+const hit=(g,c,d)=>ticked(g,c,d)||c.on(g,d);
 // Days in a row with the check met. Today only counts once it is met, and never breaks the streak early.
-function runs(g){
-  const ds=[...new Set([...list('ticks').filter(x=>x.goal===g.id).map(x=>x.date),...list(g.mode==='weight'?'food':'sleep').map(x=>x.id)])].filter(d=>d<=today&&hit(g,d)).sort(),out=[];let n=0;
+function runs(g,c){
+  const ds=[...new Set([...list('ticks').filter(x=>x.goal===g.id&&x.task===c.task).map(x=>x.date),...list(g.mode==='weight'?'food':'sleep').map(x=>x.id)])].filter(d=>d<=today&&hit(g,c,d)).sort(),out=[];let n=0;
   ds.forEach((d,i)=>{n=i&&ds[i-1]===plus(d,-1)?n+1:1;out.push({d,n})});
   const l=out.at(-1);return{now:l&&l.d>=plus(today,-1)?l.n:0,days:out};
 }
@@ -85,11 +88,10 @@ function earned(){
     if(t.daily){const k=x.date+x.goal+'~'+x.task;if(once.has(k))continue;once.add(k)}
     out.push({date:x.date,goal:x.goal,pts:num(t.pts),label:t.name,kind:'task'})}
   for(const g of goals()){
-    const c=CHECKS[g.mode];if(c)for(const x of list('ticks'))if(x.goal===g.id&&x.task===c.task)out.push({date:x.date,goal:g.id,pts:c.pts,label:c.name(g),kind:'task'});
-    if(g.mode==='sleep')for(const x of list('sleep')){
-      if(asleep(x)>=num(g.target))out.push({date:x.id,goal:g.id,pts:1,label:one(asleep(x))+' hours slept',kind:'task'});
-      if(onTime(g,x)&&!ticked(g,x.id))out.push({date:x.id,goal:g.id,pts:1,label:'Asleep on time',kind:'task'})}
-    if(g.mode==='weight')for(const x of list('food'))if(!ticked(g,x.id))for(const[k,n]of FOOD)if(num(g.macros?.[k])>0&&num(x[k])>=num(g.macros[k]))out.push({date:x.id,goal:g.id,pts:1,label:n.replace(' (g)','')+' target',kind:'task'});
+    for(const c of checks(g)){
+      for(const x of list('ticks'))if(x.goal===g.id&&x.task===c.task)out.push({date:x.date,goal:g.id,pts:0,label:c.name(g),kind:'task'});
+      if(g.mode==='sleep')for(const x of list('sleep'))if(c.on(g,x.id)&&!ticked(g,c,x.id))out.push({date:x.id,goal:g.id,pts:0,label:c.name(g),kind:'task'})}
+    if(g.mode==='weight')for(const x of list('food'))if(!ticked(g,CHECKS.weight[0],x.id))for(const[k,n]of FOOD)if(num(g.macros?.[k])>0&&num(x[k])>=num(g.macros[k]))out.push({date:x.id,goal:g.id,pts:1,label:n.replace(' (g)','')+' target',kind:'task'});
     if(g.mode==='pieces')for(const x of subsOf(g))for(const p of x.pieces||[])if(p.done)out.push({date:p.done,goal:g.id,pts:PIECE,label:p.t,kind:'piece'})}
   for(const x of list('short'))if(x.done)out.push({date:x.done,goal:null,pts:num(x.pts),label:x.title,kind:'short'});
   return out.sort(order);
@@ -153,20 +155,21 @@ function steps(lo,hi){const r=hi-lo;if(!(r>0))return[lo];const m=10**Math.floor(
 const yAxis=(ticks,Y,H)=>ticks.map(t=>`<span class="y" style="top:${Y(t)/H*100}%">${+t.toFixed(2)}</span>`).join('');
 const xAxis=ticks=>`<div class="ax" aria-hidden="true">${ticks.map(([x,t])=>`<span class="${x<.07?'l':x>.93?'r':''}" style="left:${x*100}%">${t}</span>`).join('')}</div>`;
 const mondays=(from,n,x)=>Array.from({length:n+1},(_,i)=>i).filter(i=>n<13?i%2===0:day(plus(from,i)).getDay()===1).map(i=>[x(i),fmt(plus(from,i))]);
-const plot=(id,cls,title,now,alt,inner,axis)=>`<figure class="${cls}" ${id?`data-chart="${esc(id)}" tabindex="0"`:''} data-k="c${esc(id)}" role="group" aria-label="${esc(alt)}"><figcaption class="hd"><span title="${esc(title)}">${esc(title)}</span>${now?`<b>${now}</b>`:''}</figcaption><div class="c">${inner}<i class="guide" hidden></i><span class="tip" aria-live="polite" hidden></span></div>${axis}</figure>`;
+// names: what the y and x axes measure, for charts that say so.
+const plot=(id,cls,title,now,alt,inner,axis,names)=>`<figure class="${cls}${names?' named':''}" ${id?`data-chart="${esc(id)}" tabindex="0"`:''} data-k="c${esc(id)}" role="group" aria-label="${esc(alt)}"><figcaption class="hd"><span title="${esc(title)}">${esc(title)}</span>${now?`<b>${now}</b>`:''}</figcaption><div class="c">${names?`<span class="yl">${names[0]}</span>`:''}${inner}<i class="guide" hidden></i><span class="tip" aria-live="polite" hidden></span></div>${axis}${names?`<p class="xl">${names[1]}</p>`:''}</figure>`;
 const svg=(H,inner)=>`<svg viewBox="0 0 480 ${H}" preserveAspectRatio="none" aria-hidden="true">${inner}</svg>`;
 // One value a day, with a 7-day average over the last 30 days.
-function trend(id,title,pts,unit){
+function trend(id,title,pts,unit,names){
   pts=pts.filter(p=>p.d<=today).sort((a,b)=>a.d<b.d?-1:1);
   const avg=d=>mean(pts.filter(p=>p.d<=d&&p.d>plus(d,-7)).map(p=>p.v)),first=pts.find(p=>p.d>=plus(today,-29))?.d;
-  if(!first)return plot('','',title,'<span class="dim">No data yet</span>',title+', no data yet',svg(120,''),xAxis([]));
+  if(!first){const T=names?[4,8]:[],Y=scale(0,10,14,120);return plot('','',title,'<span class="dim">No data yet</span>',title+', no data yet',svg(120,T.map(t=>S(`M0 ${Y(t)}H480`,'rule',1)).join(''))+yAxis(T,Y,120),xAxis(names?mondays(plus(today,-6),6,i=>i/6):[]),names)}
   const to=today>plus(first,6)?today:plus(first,6),n=gap(first,to),x=i=>i/n,X=d=>gap(first,d)/n*480,raw=pts.filter(p=>p.d>=first),line=[];
   for(let d=first;d<=today;d=plus(d,1)){const a=avg(d);if(a!=null)line.push([d,a])}
   const vals=raw.map(p=>p.v).concat(line.map(l=>l[1])),lo=Math.min(...vals),hi=Math.max(...vals),Y=scale(lo,hi,14,104),now=line.at(-1)?.[1];
   charts[id]={n:gap(first,today)+1,x,read:i=>{const d=plus(first,i),p=pts.find(p=>p.d===d),a=avg(d);return`${fmt(d)}: ${p?one(p.v):'no entry'}${a==null?'':`, avg ${one(a)}`}`}};
   const T=steps(lo,hi);
   return plot(id,'',`${title} (${pl(n+1,'day')})`,`${one(now)} ${unit}`,`${title}, 7-day average ${one(now)} ${unit}. Use the arrow keys to read each day.`,
-    svg(120,T.map(t=>S(`M0 ${Y(t)}H480`,'rule',1)).join('')+S(pathOf(raw.map(p=>[X(p.d),Y(p.v)])),'raw',raw.length>1?1.25:4)+S(pathOf(line.map(l=>[X(l[0]),Y(l[1])])),'ink',line.length>1?2.25:6))+yAxis(T,Y,120),xAxis(mondays(first,n,x)));
+    svg(120,T.map(t=>S(`M0 ${Y(t)}H480`,'rule',1)).join('')+S(pathOf(raw.map(p=>[X(p.d),Y(p.v)])),'raw',raw.length>1?1.25:4)+S(pathOf(line.map(l=>[X(l[0]),Y(l[1])])),'ink',line.length>1?2.25:6))+yAxis(T,Y,120),xAxis(mondays(first,n,x)),names);
 }
 // Weight and reps share one chart: same dates, weight in the upper band and reps in the lower one, each with its own scale.
 function lift(x,from){
@@ -193,20 +196,21 @@ function stages(){
   charts.st={n:14,x,read:i=>`${fmt(plus(from,i))}: ${xs[i]?STAGES.map(([k,n])=>n+' '+one(num(xs[i][k]))).join('\n'):'no entry'}`.replace(': Deep',':\nDeep')};
   return plot('st','st','Sleep stages (14 days)','','Sleep stages for the last 14 nights. Use the arrow keys to read each night.',
     `${T.map(t=>`<i class="g" style="bottom:${t/top*100}%"></i>`).join('')}<div class="bars">${xs.map(x=>`<div>${x?STAGES.map(([k,,c])=>`<i style="height:${num(x[k])/top*100}%;background:var(--${c})"></i>`).reverse().join(''):''}</div>`).join('')}</div>${yAxis(T,t=>top-t,top)}`,
-    xAxis(mondays(from,13,x))+`<div class="key">${STAGES.map(([,n,c])=>`<span><i style="background:var(--${c})"></i>${n}</span>`).join('')}</div>`);
+    xAxis(mondays(from,13,x)),['Hours','Date'])
+    .replace('</figure>',`<div class="key">${STAGES.map(([,n,c])=>`<span><i style="background:var(--${c})"></i>${n}</span>`).join('')}</div></figure>`);
 }
 
 /* ---- goals ---- */
 // The run in progress and the longest one before it. It is a new best once it is longer than an earlier run
 // (of 2 days or 1 week, at least); a first run has nothing to beat.
-function record(g){
-  const w=g.mode==='streak',s=w?streak(g,block()):null,all=w?s.weeks.map(x=>x.run):runs(g).days.map(x=>x.n),now=w?s.run:runs(g).now;
+function record(g,c=checks(g)[0]){
+  const w=g.mode==='streak',s=w?streak(g,block()):null,all=w?s.weeks.map(x=>x.run):runs(g,c).days.map(x=>x.n),now=w?s.run:runs(g,c).now;
   const was=Math.max(0,...all.slice(0,Math.max(0,all.length-now-(w&&!s.weeks.at(-1)?.done?1:0))));
   return{now,was,unit:w?'week':'day',fresh:now>was&&was>=(w?1:2)};
 }
 // Habit goals show only a streak: a number that glows brighter the longer the run, full at 30 days or 8 weeks.
 const habit=g=>g.mode!=='pieces';
-function run(g){const r=record(g);return{...r,k:Math.min(1,r.now/(r.unit==='week'?8:30))}}
+function run(g,c){const r=record(g,c);return{...r,k:Math.min(1,r.now/(r.unit==='week'?8:30))}}
 const glow=r=>`<b class="run ${r.now?'':'none'}" style="--k:${r.k.toFixed(2)}">${r.now}</b>`;
 // How far this week is, for a weekly streak.
 function thisWeek(g,b){
@@ -216,8 +220,12 @@ function thisWeek(g,b){
 const adders=g=>`<ul>${tasks(g).map(t=>{
   const all=logged(g,t).filter(x=>inWeek(x.date,monday(view))),on=all.some(x=>x.date===view),at=`data-goal="${esc(g.id)}" data-task="${esc(t.id)}"`;
   return`<li class="row add4"><p>${esc(t.name)}</p>${on?`<button class="less" data-do="untask" ${at} data-k="v${esc(g.id+t.id)}" aria-label="Remove one ${esc(t.name)}">−</button>`:'<span></span>'}<span class="n">${t.daily?+on:all.length}/${t.daily?1:num(t.per)}</span><button class="less" data-do="task" ${at} ${on&&t.daily?'disabled':''} data-k="a${esc(g.id+t.id)}" aria-label="Add one ${esc(t.name)}">+</button></li>`}).join('')}</ul>`;
-const dayCheck=g=>`<ul><li>${check(`data-do="met" data-id="${esc(g.id)}" data-k="met${esc(g.id)}" ${fromDevice(g,view)?'disabled':''}`,hit(g,view),`${CHECKS[g.mode].name(g)} ${g.mode==='sleep'?view===today?'last night':'the night before '+fmt(view):view===today?'today':'on '+fmt(view)}`)}</li></ul>`;
-const dayStreak=g=>dayCheck(g);
+const when=g=>g.mode==='sleep'?view===today?'last night':'the night before '+fmt(view):view===today?'today':'on '+fmt(view);
+const dayCheck=(g,c,small)=>check(`data-do="met" data-id="${esc(g.id)}" data-task="${c.task}" data-k="met${esc(g.id+c.task)}" ${c.on(g,view)?'disabled':''}`,hit(g,c,view),c.name(g)+' '+when(g),small);
+// A goal with several checks shows each one with its own number.
+const daily=g=>`<ul class="cols daily">${checks(g).map(c=>{const n=run(g,c);return`<li class="top">${glow(n)}<div>${dayCheck(g,c,(n.now?`${n.unit}${n.now===1?'':'s'} in a row`:'No streak yet')+(n.fresh?', new best':''))}</div></li>`}).join('')}</ul>`;
+// Today's weight, or that of the day on view.
+const weigh=d=>{const x=find('weight',d);return`<form class="add weigh" data-date="${d}"><label class="f">Weight ${d===today?'today':'on '+fmt(d)}, kg<input type="number" inputmode="decimal" step="any" min="20" max="400" required value="${x?num(x.kg):''}" data-k="kg${d}"></label><button class="main" data-k="kgs${d}">Save</button></form>`};
 function food(g){
   const x=list('food').find(x=>x.id===view);
   return`<div class="food">${FOOD.map(([k,n])=>{const v=num(x?.[k]),t=num(g.macros?.[k])||1;
@@ -240,23 +248,22 @@ function subgoals(g,mine){
   return all+`<div class="cols"><div><p class="lab">This week</p>${adders(g)}</div><div>${head}</div></div>`+[...new Set(rest.map(x=>quarter(x.due||today).start))].sort().map(k=>{const u=quarter(k),xs=rest.filter(x=>quarter(x.due||today).start===k),now=thisQuarter();
     return`<details ${k<=now.start?'open':''} data-k="m${esc(g.id+k)}"><summary class="sec">${u.name}${u.y===now.y?'':' '+u.y}: ${pl(xs.length,cur&&quarter(cur.due||today).start===k?'other subgoal':'subgoal')}</summary><ul class="cols subs" style="--rows:${Math.ceil(xs.length/2)}">${xs.map(x=>`<li class="row"><p>${esc(x.title)}<small>${x.done?'Done '+fmt(x.done):'Due '+fmt(x.due)}</small></p>${x.done?btn('reopen',x.id,'Undo','','Undo the last piece of '+x.title):btn('sub-edit',x.id,'Edit','','Edit '+x.title)}${part(x)}</li>`).join('')}</ul></details>`}).join('');
 }
-// The workout planned for the day on view, with each exercise's latest weight and reps from Strong.
+// The workout planned for the day on view, and the week's plan in one line.
 const planned=g=>g.plan?.days?.[day(view).getDay()]||'';
 function routine(g){
-  if(!g.plan)return'';const a=g.plan.workouts?.[planned(g)],week=g.plan.days.map((w,i)=>`${fmt(plus('2027-01-03',i),{weekday:'short'})} ${w||'rest'}`).join(', ');
-  return`<p class="dim">${esc(week)}</p>`+(a?`<ul class="cols" style="gap:2px 52px;margin:10px 0">${a.map(e=>{const x=find('lifts',e.id),l=x?.log?.at(-1);
-    return x?`<li class="hd" style="flex-wrap:wrap"><span>${esc(x.name)}</span><span class="dim">${pl(e.sets,'set')}${l?`, last ${one(l.w)} lb × ${Math.round(l.r)}`:''}</span></li>`:''}).join('')}</ul>`:'<p style="margin:10px 0">Rest day</p>');
+  return g.plan?`<p class="dim">${esc(g.plan.days.map((w,i)=>`${fmt(plus('2027-01-03',i),{weekday:'short'})} ${w||'rest'}`).join(', '))}</p>`:'';
 }
 function goalCard(g,b,ev){
   const own=ev.filter(e=>e.goal===g.id),x=level(sum(own.map(e=>e.pts))),pts=(k,f)=>list(k).map(q=>({d:q.id,v:f(q)}));
   let c='';
   if(g.mode==='pieces')c=subgoals(g,own.filter(e=>e.kind!=='bonus'));
   if(g.mode==='streak'){const l=lifts(g);c=(l?`<ul>${tasks(g).map(t=>`<li>${check(`data-do="flip" data-goal="${esc(g.id)}" data-task="${esc(t.id)}" data-k="f${esc(g.id+t.id)}"`,list('ticks').some(x=>x.goal===g.id&&x.task===t.id&&x.date===view),`${g.plan&&planned(g)?planned(g)+' workout':t.name} done ${view===today?'today':fmt(view)}`)}</li>`).join('')}</ul>`+routine(g)+l:adders(g))}
-  if(g.mode==='weight')c=dayStreak(g)+`<div class="cols"><div>${food(g)}</div>${trend('kg','Weight',pts('weight',q=>num(q.kg)),'kg')}</div>`;
-  if(g.mode==='sleep')c=dayStreak(g)+subsOf(g).map(x=>`<p>Subgoal: ${esc(x.title)}</p>`).join('')+`<div class="cols">${trend('zz','Hours asleep',pts('sleep',asleep),'h a night')}${stages()}</div>`;
+  if(g.mode==='weight')c=`<ul><li>${dayCheck(g,checks(g)[0])}</li></ul><div class="cols"><div>${food(g)}</div><div>${weigh(view)}${trend('kg','Weight',pts('weight',q=>num(q.kg)),'kg')}</div></div>`;
+  if(g.mode==='sleep')c=daily(g)+`<div class="cols">${trend('zz','Hours asleep',pts('sleep',asleep),'h a night',['Hours','Date'])}${stages()}</div>`;
   const wide=g.mode==='pieces'||g.mode==='weight'||g.mode==='sleep'||c.includes('class="lifts"');
   const edit=btn('goal',g.id,'Edit','plain ed','Edit '+g.name);let top;
-  if(habit(g)){const n=run(g),u=n.unit+(n.now===1?'':'s');
+  if(checks(g).length>1)top=`<div class="top bare"><div><h2>${esc(g.name)}</h2></div>${edit}</div>`;
+  else if(habit(g)){const n=run(g),u=n.unit+(n.now===1?'':'s');
     top=`<div class="top">${glow(n)}<div><h2>${esc(g.name)}</h2><p class="dim">${n.now?`${u} in a row`:'No streak yet'}${g.mode==='streak'?`, ${thisWeek(g,b)}`:''}${n.fresh?' <mark>New best</mark>':''}</p></div>${edit}</div>`}
   else top=`<div class="top"><div><h2>${esc(g.name)}</h2><p class="dim">Level ${x.l}, ${x.xp}/${x.need} XP</p></div>${edit}</div>`;
   return`<section class="goal ${wide?'wide':''}" data-goal="${esc(g.id)}">${top}${c}</section>`;
@@ -276,8 +283,8 @@ ${a.length?`<details data-k="pts"><summary class="dim">What you did</summary><ul
 let logging=location.hash==='#log';try{logging||=localStorage.getItem('quicklog')==='1'}catch{}
 function quick(){
   return goals().map(g=>{
-    const c=CHECKS[g.mode],lifting=list('lifts').some(x=>x.goal===g.id&&!x.hidden&&x.log?.length);
-    const r=c?[`<li class="row">${check(`data-do="met" data-id="${esc(g.id)}" data-k="qm${esc(g.id)}" ${fromDevice(g,today)?'disabled':''}`,hit(g,today),c.name(g)+(g.mode==='sleep'?' last night':' today'))}</li>`]
+    const cs=checks(g),lifting=list('lifts').some(x=>x.goal===g.id&&!x.hidden&&x.log?.length);
+    const r=cs.length?cs.map(c=>`<li class="row">${dayCheck(g,c)}</li>`).concat(g.mode==='weight'?`<li>${weigh(today)}</li>`:[])
       :tasks(g).map(t=>{const n=logged(g,t).filter(x=>x.date===today).length,at=`data-goal="${esc(g.id)}" data-task="${esc(t.id)}"`,once=t.daily||lifting;
         return`<li class="row"><button class="do" data-do="${once?'flip':'task'}" ${at} data-k="q${esc(g.id+t.id)}" aria-pressed="${n>0}"><i></i><span>${esc(lifting&&planned(g)?planned(g)+' workout':t.name)}</span>${n>1?`<span>${n}</span>`:''}</button>${n&&!once?`<button class="less" data-do="untask" ${at} data-k="u${esc(g.id+t.id)}" aria-label="Remove one ${esc(t.name)}">−</button>`:''}</li>`});
     return r.length?`<section><h2 class="dim">${esc(g.name)}</h2><ul>${r.join('')}</ul></section>`:''}).join('');
@@ -329,10 +336,11 @@ function onward(ms){
 function moments(ev){
   const now={},news=[],from=test||real,old=seen?.from===from&&(test||settled)?seen.now:null;
   for(const g of goals()){
-    const l=level(habit(g)?0:sum(ev.filter(e=>e.goal===g.id).map(e=>e.pts))),r=g.mode==='streak'||CHECKS[g.mode]?record(g):null,was=old?.[g.id];now[g.id]={l:l.l,fresh:!!r?.fresh};
-    if(!was)continue;
-    if(l.l>was.l)news.push([g.name,'Level '+l.l,`${l.need-l.xp} XP to level ${l.l+1}`]);
-    if(r?.fresh&&!was.fresh)news.push([CHECKS[g.mode]?.name(g)||g.name,'New best',`${pl(r.now,r.unit)} in a row, up from ${r.was}`]);
+    const l=level(habit(g)?0:sum(ev.filter(e=>e.goal===g.id).map(e=>e.pts)));now[g.id]=l.l;
+    if(old?.[g.id]&&l.l>old[g.id])news.push([g.name,'Level '+l.l,`${l.need-l.xp} XP to level ${l.l+1}`]);
+    if(habit(g))for(const c of checks(g).length?checks(g):[null]){
+      const r=record(g,c||undefined),k=g.id+'~'+(c?.task||'');now[k]=r.fresh;
+      if(old&&old[k]===false&&r.fresh)news.push([c?.name(g)||g.name,'New best',`${pl(r.now,r.unit)} in a row, up from ${r.was}`])}
   }
   seen={from,now};if(!old)turnBack();if(!news.length)return;
   if($('moment').className==='out')turnBack();
@@ -376,7 +384,7 @@ document.addEventListener('click',e=>{
     const x=list('ticks').filter(x=>x.goal===t.dataset.goal&&x.task===t.dataset.task&&x.date===view).sort((p,q)=>p.id.length-q.id.length||(p.id<q.id?-1:1)),daily=find('goals',t.dataset.goal)?.tasks?.find(q=>q.id===t.dataset.task)?.daily;
     for(const q of daily?x:x.slice(-1))save('ticks/'+q.id,r=>r.delete());
   }else if(a==='met'){
-    const g=find('goals',id),k=CHECKS[g?.mode]?.task,date=view;if(k)save('ticks/'+date+'~'+id+'~'+k,ticked(g,date)?r=>r.delete():r=>r.set({goal:id,task:k,date}));
+    const g=find('goals',id),c=g&&checks(g).find(c=>c.task===t.dataset.task),date=view;if(c)save('ticks/'+date+'~'+id+'~'+c.task,ticked(g,c,date)?r=>r.delete():r=>r.set({goal:id,task:c.task,date}));
   }else if(a==='short'){
     const x=find('short',id);if(!x)return;const was=x.done||null,done=was?null:today;
     save('short/'+id,r=>r.update({done})).then(ok=>ok&&done&&say('Done',()=>save('short/'+id,r=>r.update({done:was}))));
@@ -389,6 +397,9 @@ document.addEventListener('click',e=>{
   }else if(a==='day'){view=id;draw()}
   else{const k={edit:'short','sub-edit':'miles',goal:'goals'}[a],x=k&&find(k,id);if(x)openEdit({...x,k})}
 });
+document.addEventListener('submit',e=>{const f=e.target.closest('.weigh');if(!f)return;e.preventDefault();
+  const d=f.dataset.date,kg=Math.round(f.querySelector('input').value*10)/10,was=find('weight',d);if(!(kg>0))return;
+  save('weight/'+d,r=>r.set({...(was?strip(was):{}),kg})).then(ok=>ok&&say(`Weight saved, ${kg} kg`,()=>save('weight/'+d,r=>was?r.set(strip(was)):r.delete())))});
 const E={title:'e-title',pts:'e-pts',target:'e-target',bed:'e-bed',kcal:'e-kcal',protein:'e-protein',carbs:'e-carbs',fat:'e-fat',due:'e-due',list:'e-list'};
 function openEdit(x){const m=x.k==='miles'?find('goals',x.goal)?.mode:x.k==='goals'?'t-'+x.mode:x.k;if(x.pieces&&x.list==null)x.list=x.pieces.map(p=>p.t).join('\n');if(x.macros)x={...x,...x.macros};if(x.k==='goals')x={...x,title:x.name};
   editing={id:x.id,k:x.k,mode:x.mode};$('h-ed').textContent=x.k==='miles'?'Edit subgoal':'Edit goal';
@@ -536,7 +547,7 @@ function tell(){ // one line on what the devices sent and what was done that day
   if(mine){$('t-head').textContent=`Demo. Your own entries carried over to ${fmt(today,{weekday:'long',month:'long',day:'numeric'})}, with a simulated watch and glasses.`;
     $('t-say').textContent=dev;return}
   if(month&&n===MONTH&&!playT){ // the month in one line
-    const lv=goals().filter(habit).map(g=>{const n=run(g);return`${g.name.toLowerCase()} ${pl(n.now,n.unit)}`}),ps=list('miles').flatMap(x=>x.pieces||[]).filter(p=>p.done).length,k=list('ticks').length;
+    const lv=goals().filter(habit).flatMap(g=>(checks(g).length>1?checks(g):[undefined]).map(c=>{const n=run(g,c);return`${(c?c.name(g):g.name).toLowerCase()} ${pl(n.now,n.unit)}`})),ps=list('miles').flatMap(x=>x.pieces||[]).filter(p=>p.done).length,k=list('ticks').length;
     $('t-head').textContent=`Demo month finished: ${k} sessions and ${ps} finished pieces.`;$('t-say').textContent=`Streaks: ${lv.join(', ')}.`;$('t-back').disabled=false;return}
   $('t-head').textContent=`Demo, day ${n}. Watch and glasses connected, all entries simulated.`;
   $('t-say').textContent=`${dev} You: ${you.join(', ')||'rest day'}.`;
