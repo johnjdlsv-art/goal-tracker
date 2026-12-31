@@ -12,8 +12,8 @@
    miles/<id>      subgoals: goal, title, note, due, pts (bonus), and pieces [{t,done}]
    ticks/<date>~<goal>~<task>   one session on one day; repeats that day end in ~2, ~3 and so on.
                    Tasks "macros" (weight goal), "ontime" and "hours" (sleep goal) are that day's checks, ticked by hand
-   lifts/<id>      one exercise from Strong: goal, name, group (Push, Pull, Abs) log [{d,w,r}] and hidden,
-                   the mean weight in lb and mean reps of that day's sets
+   lifts/<id>      one exercise from Strong: goal, name, group (Push, Pull, Abs) log [{d,w,r,g}] and hidden:
+                   the mean weight in lb and mean reps of that day's sets, and the type of workout it was done in
    Written by devices, not typed on this page:
    food/<date>     kcal, protein, carbs, fat (AI glasses)
    weight/<date>   kg, typed on the page or from a device

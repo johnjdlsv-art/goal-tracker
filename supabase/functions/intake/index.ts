@@ -1,4 +1,5 @@
-// The one address the iPhone sends to. It takes sleep from Health Auto Export (JSON) and Strong's export (CSV), nothing else.
+// The one address the iPhone sends to. It takes sleep from Health Auto Export (JSON) and Strong's workouts (its CSV export, or one
+// workout shared as text), nothing else.
 // The phone proves itself with a key made on the page. Only the key's SHA-256 is stored, and it can only add sleep, lifts and
 // workout ticks for the person who made it. It never deletes. "imports.js" is the copy in the top folder.
 import { createClient } from "npm:@supabase/supabase-js@2.121.0";
@@ -57,7 +58,7 @@ Deno.serve(async (req) => {
       return say(200, jobs.length ? `Saved ${jobs.length} ${jobs.length === 1 ? "night" : "nights"}.` : "Already up to date.");
     }
     const f = I.readStrong(text);
-    if (!f) return say(400, "That isn't a Strong workout export. Nothing was changed.");
+    if (!f) return say(400, /^https?:\/\/link\.strong\.app\/\S+$/.test(text) ? "Strong only sent a link, not the workout. Use Export Workouts instead." : "That isn't a Strong workout. Nothing was changed.");
     const [lifts, ticks, goals, settings] = await Promise.all(["lifts", "ticks", "goals", "settings"].map(rows));
     const goal = goals.find((g) => g.id === lifts[0]?.goal) ?? goals.find((g) => g.mode === "streak" && g.plan);
     if (!goal) return say(409, "There is no lifting goal on the goal tracker.");

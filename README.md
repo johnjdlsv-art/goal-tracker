@@ -3,7 +3,7 @@
 A plain personal goal tracker: sessions, streaks, levels, food, sleep and lifting charts.
 
 - `index.html`, `style.css`, `app.js`: the page. GitHub Pages serves it as it is, with no build step.
-- `imports.js`: reads Strong exports and sleep from Health Auto Export. The page and the function below share it.
+- `imports.js`: reads Strong's workouts and sleep from Health Auto Export. The page and the function below share it.
 - `supabase/functions/intake/`: the address the iPhone sends to, running on Supabase. After changing it or `imports.js`, deploy the function `intake` again with both files and `verify_jwt` off, since it checks its own key.
 - `supabase.js`: supabase-js 2.121.0, unchanged apart from its source map line (MIT, Copyright (c) 2020 Supabase).
 - `schema.sql`: the database table, its access rules and the function that adds a goal.
