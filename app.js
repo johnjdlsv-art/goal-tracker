@@ -1,0 +1,610 @@
+{
+/* Data, all in the Supabase table "entries": one row each, <kind>/<id>. Dates are local "YYYY-MM-DD" strings.
+   settings/block  the block's start date and weeks; settings/demo is the kept demo copy, never read as real entries
+   goals/<id>      name, order, tasks [{id,name,pts,per week,hidden,daily: at most once a day}] and a mode:
+                   "pieces"  sessions earn XP, finished pieces move the subgoal's bar
+                   "weight"  daily food targets (macros) earn XP, and weight is drawn as a trend
+                   "streak"  sessions earn XP, and finishing every session in a week grows a weekly streak
+                   A "streak" goal may have a plan: days, 7 workout names from Sunday ("" is rest), and
+                   workouts {name:[{id: a lifts id, sets}]}; the day's exercises show with their latest weights
+                   "sleep"   hours (target) and falling asleep on time (bed) each earn XP
+                   "weight" and "sleep" also keep a daily streak: food targets met, asleep on time
+   miles/<id>      subgoals: goal, title, note, due, pts (bonus), and pieces [{t,done}]
+   ticks/<date>~<goal>~<task>   one session on one day; repeats that day end in ~2, ~3 and so on.
+                   Task "macros" (weight goal) or "ontime" (sleep goal) is that day's check, ticked by hand
+   lifts/<id>      one exercise from Strong: goal, name, group (Push, Pull, Abs) log [{d,w,r}] and hidden,
+                   the mean weight in lb and mean reps of that day's sets
+   Written by devices, not typed on this page:
+   food/<date>     kcal, protein, carbs, fat (AI glasses)
+   weight/<date>   kg (AI glasses)
+   sleep/<date>    hours of deep, core, rem and awake, and start, the time asleep as "HH:MM" (Apple Watch);
+                   the date is the morning you woke up
+   short/<id>      short-term goals
+   Points are never stored: events() works them out from the above. */
+const $=i=>document.getElementById(i);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const num=v=>Number.isFinite(+v)?+v:0;
+const key=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const day=s=>{const[y,m,d]=String(s).split('-').map(Number);return new Date(y,m-1,d)};
+const plus=(s,n)=>{const d=day(s);d.setDate(d.getDate()+n);return key(d)};
+const gap=(a,b)=>Math.round((day(b)-day(a))/864e5);
+const monday=s=>plus(s,-((day(s).getDay()+6)%7));
+const fmt=(s,o={month:'short',day:'numeric'})=>day(s).toLocaleDateString('en-US',o);
+const pl=(n,w='point')=>n+' '+w+(n===1?'':'s');
+const one=n=>String(Math.round(n*10)/10);
+const sum=a=>a.reduce((x,y)=>x+y,0);
+const KINDS=['settings','goals','ticks','short','miles','sleep','weight','food','lifts'];
+
+let today=key(new Date()),view=today,db=null,editing=null,undoFn=null,toastT,test=null;
+const real=Object.fromEntries(KINDS.map(k=>[k,null]));
+const src=()=>test?test.data:real;
+const list=k=>src()[k]||[];
+const block=()=>list('settings').find(x=>x.id==='block')||null;
+const goals=()=>list('goals').slice().sort((a,b)=>num(a.order)-num(b.order));
+const byDue=(a,b)=>(a.due||'9')<(b.due||'9')?-1:(a.due||'9')>(b.due||'9')?1:num(a.at)-num(b.at);
+const subsOf=g=>list('miles').filter(x=>x.goal===g.id).sort(byDue);
+
+/* ---- points ---- */
+const inWeek=(d,m)=>d>=m&&d<=plus(m,6);
+const FOOD=[['kcal','Calories'],['protein','Protein (g)'],['carbs','Carbs (g)'],['fat','Fat (g)']];
+const STAGES=[['deep','Deep','ink'],['core','Core','g3'],['rem','REM','g2'],['awake','Awake','g1']];
+const PIECE=5,STREAK_MAX=5;
+const tasks=g=>(g.tasks||[]).filter(t=>!t.hidden);
+// The sessions of one task. A daily task counts once a day, whatever is stored.
+const logged=(g,t)=>{const days=new Set();return list('ticks').filter(x=>x.goal===g.id&&x.task===t.id&&(!t.daily||!days.has(x.date)&&days.add(x.date)))};
+const asleep=x=>num(x.deep)+num(x.core)+num(x.rem);
+const mins=t=>{const[h,m]=String(t||'').split(':').map(Number);return Number.isFinite(h)&&Number.isFinite(m)?(h<12?h+24:h)*60+m:null}; // after midnight counts as the same night
+// Daily checks: filled in from the devices, or ticked by hand when a device sent nothing.
+const allMet=(g,x)=>!!x&&FOOD.every(([k])=>num(g.macros?.[k])>0&&num(x[k])>=num(g.macros[k]));
+const CHECKS={weight:{task:'macros',pts:4,name:()=>'Met macros'},sleep:{task:'ontime',pts:1,name:g=>`Asleep by ${clock(mins(g.bed)).replace(':00','')}`}};
+const ticked=(g,d)=>list('ticks').some(x=>x.goal===g.id&&x.task===CHECKS[g.mode].task&&x.date===d);
+const fromDevice=(g,d)=>g.mode==='weight'?allMet(g,list('food').find(x=>x.id===d)):list('sleep').some(x=>x.id===d&&onTime(g,x));
+const hit=(g,d)=>ticked(g,d)||fromDevice(g,d);
+// Days in a row with the check met. Today only counts once it is met, and never breaks the streak early.
+function runs(g){
+  const ds=[...new Set([...list('ticks').filter(x=>x.goal===g.id).map(x=>x.date),...list(g.mode==='weight'?'food':'sleep').map(x=>x.id)])].filter(d=>d<=today&&hit(g,d)).sort(),out=[];let n=0;
+  ds.forEach((d,i)=>{n=i&&ds[i-1]===plus(d,-1)?n+1:1;out.push({d,n})});
+  const l=out.at(-1);return{now:l&&l.d>=plus(today,-1)?l.n:0,days:out};
+}
+const clock=n=>{n=Math.round(n)%1440;const h=Math.floor(n/60);return(h%12||12)+':'+String(n%60).padStart(2,'0')+(h<12?' AM':' PM')};
+const onTime=(g,x)=>{const s=mins(x.start);return s!=null&&s<=mins(g.bed)};
+// XP to finish level 1 is 25, and each level after that takes 10 more.
+const level=xp=>{let l=1,need=25;while(xp>=need){xp-=need;l++;need+=10}return{l,xp,need}};
+const weekNo=(b,m)=>Math.floor(gap(b.start,m)/7)+1;
+const order=(a,b)=>a.date<b.date?-1:a.date>b.date?1:0;
+const mean=v=>v.length?sum(v)/v.length:null;
+// Points from sessions, logs, pieces and short-term goals, oldest first. Every logged session earns its points.
+function earned(){
+  const out=[],once=new Set(),gs=Object.fromEntries(goals().map(g=>[g.id,g]));
+  for(const x of list('ticks').slice().sort(order)){
+    const t=gs[x.goal]?.tasks?.find(t=>t.id===x.task);if(!t)continue;
+    if(t.daily){const k=x.date+x.goal+'~'+x.task;if(once.has(k))continue;once.add(k)}
+    out.push({date:x.date,goal:x.goal,pts:num(t.pts),label:t.name,kind:'task'})}
+  for(const g of goals()){
+    const c=CHECKS[g.mode];if(c)for(const x of list('ticks'))if(x.goal===g.id&&x.task===c.task)out.push({date:x.date,goal:g.id,pts:c.pts,label:c.name(g),kind:'task'});
+    if(g.mode==='sleep')for(const x of list('sleep')){
+      if(asleep(x)>=num(g.target))out.push({date:x.id,goal:g.id,pts:1,label:one(asleep(x))+' hours slept',kind:'task'});
+      if(onTime(g,x)&&!ticked(g,x.id))out.push({date:x.id,goal:g.id,pts:1,label:'Asleep on time',kind:'task'})}
+    if(g.mode==='weight')for(const x of list('food'))if(!ticked(g,x.id))for(const[k,n]of FOOD)if(num(g.macros?.[k])>0&&num(x[k])>=num(g.macros[k]))out.push({date:x.id,goal:g.id,pts:1,label:n.replace(' (g)','')+' target',kind:'task'});
+    if(g.mode==='pieces')for(const x of subsOf(g))for(const p of x.pieces||[])if(p.done)out.push({date:p.done,goal:g.id,pts:PIECE,label:p.t,kind:'piece'})}
+  for(const x of list('short'))if(x.done)out.push({date:x.done,goal:x.goal,pts:num(x.pts),label:x.title,kind:'short'});
+  return out.sort(order);
+}
+// Each subgoal with how far it is (share, 0 to 1) and the day it was completed. Nothing here is stored.
+function fill(g){
+  const subs=subsOf(g);
+  if(g.mode==='pieces')return subs.map(x=>{const p=x.pieces||[],n=p.filter(q=>q.done).length;return{...x,pieces:p,got:n,need:p.length,share:p.length?n/p.length:0,done:p.length&&n===p.length?p.map(q=>q.done).sort().at(-1):null}});
+  return[];
+}
+// Weeks in a row with every session done. This week only counts once it is finished, and never breaks the streak early.
+function streak(g,b){
+  const ts=tasks(g),now=monday(today),out=[];let run=0;
+  for(let i=0;i<num(b.weeks);i++){const m=plus(b.start,i*7);if(m>now)break;
+    const by=ts.map(t=>logged(g,t).filter(x=>inWeek(x.date,m)).map(x=>x.date).sort());
+    const n=sum(ts.map((t,j)=>Math.min(by[j].length,num(t.per)))),of=sum(ts.map(t=>num(t.per))),done=of>0&&n===of;
+    run=done?run+1:m<now?0:run;
+    out.push({m,n,of,done,run,pts:done?Math.min(run,STREAK_MAX):0,date:done?ts.map((t,j)=>by[j][num(t.per)-1]).sort().at(-1):null})}
+  return{run,weeks:out};
+}
+// Everything, with bonuses for completed subgoals and streaks.
+function events(){
+  const ev=earned(),b=block(),bonus=goals().flatMap(g=>g.mode==='streak'?streak(g,b).weeks.filter(w=>w.done).map(w=>({date:w.date,goal:g.id,pts:w.pts,label:`${w.run}-week streak`,kind:'bonus'}))
+    :CHECKS[g.mode]?runs(g).days.filter(x=>x.n>1).map(x=>({date:x.d,goal:g.id,pts:1,label:`${x.n}-day streak`,kind:'bonus'}))
+    :fill(g).filter(x=>x.done).map(x=>({date:x.done,goal:g.id,pts:num(x.pts),label:'Completed: '+x.title,kind:'bonus'})));
+  return ev.concat(bonus).sort(order);
+}
+
+/* ---- saving: one write at a time per document. Test mode writes to memory only ---- */
+const line={};
+const fake=path=>{const[k,id]=path.split('/'),a=test.data[k],at=()=>a.findIndex(x=>x.id===id);return{
+  set:async d=>{const i=at();i<0?a.push({...d,id}):a[i]={...d,id}},
+  update:async d=>{const i=at();if(i>=0)a[i]={...a[i],...d}},
+  delete:async()=>{const i=at();if(i>=0)a.splice(i,1)}}};
+function save(path,fn){
+  if(test)return fn(fake(path)).then(()=>{draw();return true});
+  if(!db){say("This can't be saved yet. Your goals are still loading.");return Promise.resolve(false)}
+  const run=async()=>{try{await fn(db.doc(path));return true}
+    catch(e){if(e?.code==='unavailable'){await new Promise(r=>setTimeout(r,600+Math.random()*600));try{await fn(db.doc(path));return true}catch{}}
+      say("That didn't save. Check your connection and try again.");return false}};
+  return line[path]=(line[path]||Promise.resolve()).then(run);
+}
+const strip=({id,...r})=>r;
+function say(t,undo){$('toast').firstElementChild.textContent=t;undoFn=undo||null;$('undo').hidden=!undo;$('toast').hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>$('toast').hidden=true,7000)}
+
+/* ---- drawing ---- */
+// Replaces a part only when it changed; keeps keyboard focus and half-typed numbers.
+const put=(el,h)=>{if(el._h===h)return;const a=document.activeElement,f=el.contains(a)?(a.closest('summary')?a.parentElement:a).dataset.k:null,typed=[...el.querySelectorAll('input')].filter(i=>i.value!==i.defaultValue).map(i=>[i.dataset.k,i.value]);
+  const was=Object.fromEntries([...el.querySelectorAll('details')].map(d=>[d.dataset.k,d.open]));el.innerHTML=h;el._h=h;for(const d of el.querySelectorAll('details'))d.open=was[d.dataset.k]??d.open;const by=k=>[...el.querySelectorAll('[data-k]')].find(x=>x.dataset.k===k);
+  for(const[k,v]of typed){const i=by(k);if(i)i.value=v}const b=f&&by(f);if(b)(b.querySelector(':scope>summary')||b).focus()};
+const goalName=id=>list('goals').find(g=>g.id===id)?.name;
+const btn=(a,id,label,cls,aria)=>`<button class="${cls||'plain'}" data-do="${a}" data-id="${esc(id)}" data-k="${a}${esc(id)}"${aria?` aria-label="${esc(aria)}"`:''}>${label}</button>`;
+const dueText=d=>{const n=gap(today,d);return n<0?'Due '+fmt(d)+', '+pl(-n,'day')+' late':n===0?'Due today':n===1?'Due tomorrow':'Due '+fmt(d,n<7?{weekday:'long'}:undefined)};
+const check=(attrs,on,text,small='')=>`<button class="do" ${attrs} aria-pressed="${!!on}"><i></i><span>${esc(text)}${small?`<small>${esc(small)}</small>`:''}</span></button>`;
+const item=x=>`<li class="row ${x.done?'did':''}">${check(`data-do="short" data-id="${esc(x.id)}" data-k="s${esc(x.id)}"`,x.done,x.title,[!x.done&&x.due?dueText(x.due):'',goalName(x.goal)].filter(Boolean).join(', '))}${btn('edit',x.id,'Edit','','Edit '+x.title)}</li>`;
+/* ---- charts: the black line is always a moving average, the grey line is each day ---- */
+// charts[id] holds what the cursor needs: n stops, where each one sits (x, 0 to 1) and what it says.
+const charts={};
+const S=(d,c,w)=>`<path d="${d}" stroke="var(--${c})" stroke-width="${w}"/>`;
+const pathOf=p=>p.length?'M'+p.map(q=>q[0].toFixed(1)+' '+q[1].toFixed(1)).join('L')+(p.length===1?'h.01':''):'';
+const scale=(lo,hi,top,bot)=>x=>hi>lo?bot-(x-lo)/(hi-lo)*(bot-top):(top+bot)/2;
+// Up to three round numbers between lo and hi.
+function steps(lo,hi){const r=hi-lo;if(!(r>0))return[lo];const m=10**Math.floor(Math.log10(r/2)),s=[1,2,5,10].map(x=>x*m).find(x=>r/x<=3)||m*10,o=[];for(let t=Math.ceil(lo/s-1e-9)*s;t<=hi+1e-9;t+=s)o.push(+t.toFixed(4));return o}
+const yAxis=(ticks,Y,H)=>ticks.map(t=>`<span class="y" style="top:${Y(t)/H*100}%">${+t.toFixed(2)}</span>`).join('');
+const xAxis=ticks=>`<div class="ax" aria-hidden="true">${ticks.map(([x,t])=>`<span class="${x<.07?'l':x>.93?'r':''}" style="left:${x*100}%">${t}</span>`).join('')}</div>`;
+const mondays=(from,n,x)=>Array.from({length:n+1},(_,i)=>i).filter(i=>n<13?i%2===0:day(plus(from,i)).getDay()===1).map(i=>[x(i),fmt(plus(from,i))]);
+const plot=(id,cls,title,now,alt,inner,axis)=>`<figure class="${cls}" ${id?`data-chart="${esc(id)}" tabindex="0"`:''} data-k="c${esc(id)}" role="group" aria-label="${esc(alt)}"><figcaption class="hd"><span title="${esc(title)}">${esc(title)}</span>${now?`<b>${now}</b>`:''}</figcaption><div class="c">${inner}<i class="guide" hidden></i><span class="tip" aria-live="polite" hidden></span></div>${axis}</figure>`;
+const svg=(H,inner)=>`<svg viewBox="0 0 480 ${H}" preserveAspectRatio="none" aria-hidden="true">${inner}</svg>`;
+// One value a day, with a 7-day average over the last 30 days.
+function trend(id,title,pts,unit){
+  pts=pts.filter(p=>p.d<=today).sort((a,b)=>a.d<b.d?-1:1);
+  const avg=d=>mean(pts.filter(p=>p.d<=d&&p.d>plus(d,-7)).map(p=>p.v)),first=pts.find(p=>p.d>=plus(today,-29))?.d;
+  if(!first)return plot('','',title,'<span class="dim">No data yet</span>',title+', no data yet',svg(120,''),xAxis([]));
+  const to=today>plus(first,6)?today:plus(first,6),n=gap(first,to),x=i=>i/n,X=d=>gap(first,d)/n*480,raw=pts.filter(p=>p.d>=first),line=[];
+  for(let d=first;d<=today;d=plus(d,1)){const a=avg(d);if(a!=null)line.push([d,a])}
+  const vals=raw.map(p=>p.v).concat(line.map(l=>l[1])),lo=Math.min(...vals),hi=Math.max(...vals),Y=scale(lo,hi,14,104),now=line.at(-1)?.[1];
+  charts[id]={n:gap(first,today)+1,x,read:i=>{const d=plus(first,i),p=pts.find(p=>p.d===d),a=avg(d);return`${fmt(d)}: ${p?one(p.v):'no entry'}${a==null?'':`, avg ${one(a)}`}`}};
+  const T=steps(lo,hi);
+  return plot(id,'',`${title} (${pl(n+1,'day')})`,`${one(now)} ${unit}`,`${title}, 7-day average ${one(now)} ${unit}. Use the arrow keys to read each day.`,
+    svg(120,T.map(t=>S(`M0 ${Y(t)}H480`,'rule',1)).join('')+S(pathOf(raw.map(p=>[X(p.d),Y(p.v)])),'raw',raw.length>1?1.25:4)+S(pathOf(line.map(l=>[X(l[0]),Y(l[1])])),'ink',line.length>1?2.25:6))+yAxis(T,Y,120),xAxis(mondays(first,n,x)));
+}
+// Weight and reps share one chart: same dates, weight in the upper band and reps in the lower one, each with its own scale.
+function lift(x,from){
+  const log=x.log.filter(l=>l.d<=today&&l.d>=from),A=k=>log.map((l,i)=>mean(log.slice(Math.max(0,i-2),i+1).map(q=>num(q[k]))));
+  if(!log.length)return'';
+  const n=Math.max(1,gap(from,today)),at=i=>gap(from,log[i].d)/n,w=A('w'),r=A('r'),id='l'+x.id;
+  const band=(a,top,bot)=>{const lo=Math.min(...a),hi=Math.max(...a),Y=scale(lo,hi,top,bot),all=steps(lo,hi);return{Y,t:[all[all.length>>1]],p:pathOf(a.map((v,i)=>[at(i)*480,Y(v)]))}},W=band(w,12,46),R=band(r,66,90);
+  charts[id]={n:log.length,x:at,read:i=>`${fmt(log[i].d)}: ${one(log[i].w)} lb × ${one(log[i].r)}`};
+  const months=[];for(let i=0;i<=n;i++){const d=plus(from,i);if(d.endsWith('-01'))months.push([i/n,fmt(d,{month:'short'})])}
+  return plot(id,'lift',x.name,'',`${x.name}, average of the last 3 workouts: ${one(w.at(-1))} lb, ${one(r.at(-1))} reps. Use the arrow keys to read each workout.`,
+    svg(100,[W,R].map(b=>b.t.map(t=>S(`M0 ${b.Y(t)}H480`,'rule',1)).join('')).join('')+S(W.p,'ink',log.length>1?2:6)+S(R.p,'g3',log.length>1?1.5:5))+yAxis(W.t,W.Y,100)+yAxis(R.t,R.Y,100)
+    +`<span class="v" style="top:${W.Y(w.at(-1))}%">${one(w.at(-1))} lb</span><span class="v dim" style="top:${R.Y(r.at(-1))}%">${one(r.at(-1))} reps</span>`,xAxis(months));
+}
+function lifts(g){
+  const xs=list('lifts').filter(x=>x.goal===g.id&&!x.hidden&&x.log?.length);if(!xs.length)return'';
+  const from=xs.flatMap(x=>x.log.map(l=>l.d)).sort().find(d=>d>=plus(today,-180))||today;
+  const last=xs.map(x=>x.log.at(-1).d).sort().at(-1),names=[...new Set(['Push','Pull','Abs',...xs.map(x=>x.group)])];
+  return names.map((k,i)=>{const a=xs.filter(x=>x.group===k).sort((p,q)=>q.log.length-p.log.length);
+    return a.length?`<details data-k="w${esc(k)}" ${i?'':'open'}><summary>${esc(k)}</summary><div class="lifts">${a.map(x=>lift(x,from)).join('')}</div></details>`:''}).join('')+`<div class="hd">${btn('csv',g.id,'Import Strong CSV')}<span class="dim">Lifts up to ${fmt(last)}</span></div>`;
+}
+function stages(){
+  const from=plus(today,-13),xs=Array.from({length:14},(_,i)=>list('sleep').find(x=>x.id===plus(from,i))),got=xs.filter(Boolean);if(!got.length)return'';
+  const top=Math.max(...got.map(x=>asleep(x)+num(x.awake)))*1.05,x=i=>(i+.5)/14,T=[4,8].filter(t=>t<top);
+  charts.st={n:14,x,read:i=>`${fmt(plus(from,i))}: ${xs[i]?STAGES.map(([k,n])=>n+' '+one(num(xs[i][k]))).join('\n'):'no entry'}`.replace(': Deep',':\nDeep')};
+  return plot('st','st','Sleep stages (14 days)','','Sleep stages for the last 14 nights. Use the arrow keys to read each night.',
+    `${T.map(t=>`<i class="g" style="bottom:${t/top*100}%"></i>`).join('')}<div class="bars">${xs.map(x=>`<div>${x?STAGES.map(([k,,c])=>`<i style="height:${num(x[k])/top*100}%;background:var(--${c})"></i>`).reverse().join(''):''}</div>`).join('')}</div>${yAxis(T,t=>top-t,top)}`,
+    xAxis(mondays(from,13,x))+`<div class="key">${STAGES.map(([,n,c])=>`<span><i style="background:var(--${c})"></i>${n}</span>`).join('')}</div>`);
+}
+
+/* ---- goals ---- */
+// A streak fills its bar up to the next milestone, one cell a day or week. A miss empties it.
+const NEXT={day:[3,7,14,30,60,90],week:[2,4,8,13]};
+const runText=(n,w)=>n?`${n}-${w} streak`:'No streak yet';
+// The run in progress and the longest one before it. It is a new best once it is longer than an earlier run
+// (of 2 days or 1 week, at least); a first run has nothing to beat.
+function record(g){
+  const w=g.mode==='streak',s=w?streak(g,block()):null,all=w?s.weeks.map(x=>x.run):runs(g).days.map(x=>x.n),now=w?s.run:runs(g).now;
+  const was=Math.max(0,...all.slice(0,Math.max(0,all.length-now-(w&&!s.weeks.at(-1)?.done?1:0))));
+  return{now,was,unit:w?'week':'day',fresh:now>was&&was>=(w?1:2)};
+}
+function streakBar(text,right,run,part,unit,fresh){
+  const goal=NEXT[unit].find(m=>m>=run+part)||Math.ceil(run+part);
+  return`<div class="streak"><div class="hd"><span>${text}${fresh?' <mark>New best</mark>':''}</span><span class="dim">${right||`${run}/${goal} days`}</span></div><div class="fill ${goal<=31?'cut':''}" style="--n:${goal}" role="progressbar" aria-label="${text}, next milestone ${goal} ${unit}s" aria-valuemin="0" aria-valuemax="${goal}" aria-valuenow="${run}"><i style="width:${(run+part)/goal*100}%"></i></div></div>`;
+}
+// Weekly streaks also fill a little with every session of the week in progress.
+function weekStreak(g,b){
+  const s=streak(g,b),w=s.weeks.at(-1),next=Math.min(STREAK_MAX,(w?.done?w.run:s.run)+1);
+  return streakBar(runText(s.run,'week'),w?.done?`+${w.pts} earned`:`${w?.n||0} of ${sum(tasks(g).map(t=>num(t.per)))} this week, +${next}`,s.run,w&&!w.done&&w.of?w.n/w.of:0,'week',record(g).fresh);
+}
+const adders=g=>`<ul>${tasks(g).map(t=>{
+  const all=logged(g,t).filter(x=>inWeek(x.date,monday(view))),on=all.some(x=>x.date===view),at=`data-goal="${esc(g.id)}" data-task="${esc(t.id)}"`;
+  return`<li class="row add4"><p>${esc(t.name)}</p>${on?`<button class="less" data-do="untask" ${at} data-k="v${esc(g.id+t.id)}" aria-label="Remove one ${esc(t.name)}">−</button>`:'<span></span>'}<span class="n">${t.daily?+on:all.length}/${t.daily?1:num(t.per)}</span><button class="less" data-do="task" ${at} ${on&&t.daily?'disabled':''} data-k="a${esc(g.id+t.id)}" aria-label="Add one ${esc(t.name)}">+</button></li>`}).join('')}</ul>`;
+const dayCheck=g=>`<ul><li>${check(`data-do="met" data-id="${esc(g.id)}" data-k="met${esc(g.id)}" ${fromDevice(g,view)?'disabled':''}`,hit(g,view),`${CHECKS[g.mode].name(g)} ${g.mode==='sleep'?view===today?'last night':'the night before '+fmt(view):view===today?'today':'on '+fmt(view)}`)}</li></ul>`;
+const dayStreak=g=>{const n=runs(g).now;return streakBar(`${CHECKS[g.mode].name(g)}: ${runText(n,'day').toLowerCase()}`,'',n,0,'day',record(g).fresh)+dayCheck(g)};
+function food(g){
+  const x=list('food').find(x=>x.id===view);
+  return`<div class="food">${FOOD.map(([k,n])=>{const v=num(x?.[k]),t=num(g.macros?.[k])||1;
+    return`<div><div class="hd"><span>${n}</span><span>${Math.round(v).toLocaleString('en-US')} / ${t.toLocaleString('en-US')}</span></div><div class="fill" role="progressbar" aria-label="${n}" aria-valuemin="0" aria-valuemax="${t}" aria-valuenow="${Math.round(v)}"><i style="width:${Math.min(100,v/t*100)}%"></i></div></div>`}).join('')}</div>${btn('target',g.id,'Targets','','Change food targets')}`;
+}
+const part=x=>`<div class="part"><div class="fill" role="progressbar" aria-label="${esc(x.title)}" aria-valuemin="0" aria-valuemax="${x.need}" aria-valuenow="${x.got}"><i style="width:${x.share*100}%"></i></div><span class="dim">${x.got}/${x.need}</span></div>`;
+function subgoals(g,mine){
+  const subs=fill(g),cur=subs.find(x=>!x.done),age=gap(block().start,today);let head='<p>Every subgoal is complete</p>',all='';
+  if(cur){
+    const done=subs.flatMap(x=>x.pieces.filter(p=>p.done)),r=done.length/Math.max(1,age+1),xp=sum(mine.filter(e=>e.date>plus(today,-14)).map(e=>e.pts));
+    const hint=!cur.need?'Add pieces with edit':done.length>1&&age>6?`On track for ${fmt(plus(today,Math.ceil((cur.need-cur.got)/r)))}`:'';
+    const stuck=age>=14&&xp>=8&&!done.some(p=>p.done>plus(today,-14))?`${xp} XP in 14 days, but no piece finished. Try making the next piece smaller.`:'';
+    head=`<div class="hd"><span>${esc(cur.title)}</span>${btn('sub-edit',cur.id,'Edit','','Edit '+cur.title)}</div>
+<div class="hd dim"><span>${dueText(cur.due)}</span><span>${hint}</span></div>${part(cur)}${stuck?`<p class="late">${stuck}</p>`:''}
+<ul>${cur.pieces.map((p,i)=>`<li class="row ${p.done?'did':''}">${check(`data-do="piece" data-id="${esc(cur.id)}" data-i="${i}" data-k="p${esc(cur.id)}${i}"`,p.done,p.t)}</li>`).join('')}</ul>`;
+  }
+  const rest=subs.filter(x=>x!==cur),need=sum(subs.map(x=>x.need)),got=sum(subs.map(x=>x.got));let at=0;
+  // One bar for the whole goal: finished pieces of every subgoal add up, with a gap where a subgoal ends.
+  if(need)all=`<div class="hd"><span>Progress</span><span>${got} of ${need} pieces</span></div><div class="fill all" role="progressbar" aria-label="Progress across all subgoals" aria-valuemin="0" aria-valuemax="${need}" aria-valuenow="${got}"><i style="width:${got/need*100}%"></i>${subs.slice(0,-1).map(x=>`<u style="left:${(at+=x.need)/need*100}%"></u>`).join('')}</div>`;
+  return all+`<div class="cols"><div>${adders(g)}</div><div>${head}</div></div>`+(rest.length?`<details open data-k="m${esc(g.id)}"><summary class="dim">${pl(rest.length,cur?'other subgoal':'subgoal')}</summary><ul class="cols subs">${rest.map(x=>`<li class="row"><p>${esc(x.title)}<small>${x.done?'Done '+fmt(x.done):'Due '+fmt(x.due)}</small></p>${x.done?btn('reopen',x.id,'Undo','','Undo the last piece of '+x.title):btn('sub-edit',x.id,'Edit','','Edit '+x.title)}${part(x)}</li>`).join('')}</ul></details>`:'');
+}
+// The workout planned for the day on view, with each exercise's latest weight and reps from Strong.
+const planned=g=>g.plan?.days?.[day(view).getDay()]||'';
+function routine(g){
+  if(!g.plan)return'';const a=g.plan.workouts?.[planned(g)],week=g.plan.days.map((w,i)=>`${fmt(plus('2027-01-03',i),{weekday:'short'})} ${w||'rest'}`).join(', ');
+  return`<p class="dim">${esc(week)}</p>`+(a?`<ul class="cols" style="gap:2px 52px;margin:10px 0">${a.map(e=>{const x=find('lifts',e.id),l=x?.log?.at(-1);
+    return x?`<li class="hd" style="flex-wrap:wrap"><span>${esc(x.name)}</span><span class="dim">${pl(e.sets,'set')}${l?`, last ${one(l.w)} lb × ${Math.round(l.r)}`:''}</span></li>`:''}).join('')}</ul>`:'<p style="margin:10px 0">Rest day</p>');
+}
+function goalCard(g,b,ev){
+  const own=ev.filter(e=>e.goal===g.id),x=level(sum(own.map(e=>e.pts))),pts=(k,f)=>list(k).map(q=>({d:q.id,v:f(q)}));
+  let c='';
+  if(g.mode==='pieces')c=subgoals(g,own.filter(e=>e.kind!=='bonus'));
+  if(g.mode==='streak'){const l=lifts(g);c=weekStreak(g,b)+(l?`<ul>${tasks(g).map(t=>`<li>${check(`data-do="flip" data-goal="${esc(g.id)}" data-task="${esc(t.id)}" data-k="f${esc(g.id+t.id)}"`,list('ticks').some(x=>x.goal===g.id&&x.task===t.id&&x.date===view),`${g.plan&&planned(g)?planned(g)+' workout':t.name} done ${view===today?'today':fmt(view)}`)}</li>`).join('')}</ul>`+routine(g)+l:adders(g))}
+  if(g.mode==='weight')c=dayStreak(g)+`<div class="cols"><div>${food(g)}</div>${trend('kg','Weight',pts('weight',q=>num(q.kg)),'kg')}</div>`;
+  if(g.mode==='sleep')c=dayStreak(g)+subsOf(g).map(x=>`<p>Subgoal: ${esc(x.title)}</p>`).join('')+`<div class="cols">${trend('zz','Hours asleep',pts('sleep',asleep),'h a night')}${stages()}</div>${btn('target',g.id,'Targets','','Change sleep targets')}`;
+  const wide=g.mode==='pieces'||g.mode==='weight'||g.mode==='sleep'||c.includes('class="lifts"');
+  return`<section class="${wide?'wide':''}" data-goal="${esc(g.id)}"><div class="hd"><h2>${esc(g.name)}</h2><span class="dim">Level ${x.l}, ${x.xp}/${x.need} XP</span></div><div class="xp" role="progressbar" aria-label="${esc(g.name)} XP" aria-valuemin="0" aria-valuemax="${x.need}" aria-valuenow="${x.xp}"><i style="width:${x.xp/x.need*100}%"></i></div>${c}</section>`;
+}
+function heat(b,ev){
+  const by={},W=num(b.weeks),cells=['<span></span>'];let mo='';for(const e of ev)(by[e.date]??=[]).push(e);
+  for(let w=0;w<W;w++){const m=fmt(plus(b.start,w*7),{month:'short'});cells.push(`<span>${m!==mo&&!(w===0&&fmt(plus(b.start,7),{month:'short'})!==m)?m:''}</span>`);mo=m}
+  for(let r=0;r<7;r++){cells.push(`<span>${r%2?'':fmt(plus(b.start,r),{weekday:'short'})}</span>`);
+    for(let w=0;w<W;w++){const d=plus(b.start,w*7+r),p=sum((by[d]||[]).map(e=>e.pts)),t=fmt(d,{weekday:'long',month:'short',day:'numeric'})+': '+pl(p);
+      cells.push(`<button data-do="day" data-id="${d}" data-k="d${d}" class="${d===view?'now':''}" title="${t}" aria-label="${t}" ${d>today?'disabled':''} style="${p?`background:var(--${p<6?'g1':p<12?'g2':p<20?'g3':'ink'})`:''}"></button>`)}}
+  const a=by[view]||[],n=sum(a.map(e=>e.pts));
+  return`<div class="hd"><h2>Points</h2><span class="dim">${n} ${view===today?'today':fmt(view)}</span></div><div class="heat" style="--w:${W}">${cells.join('')}</div>
+${a.length?`<details data-k="pts"><summary class="dim">What earned them</summary><ul>${a.map(e=>`<li class="hd dim"><span>${esc(e.label)}</span><span>+${e.pts}</span></li>`).join('')}</ul></details>`:''}`;
+}
+// The quick log: today's sessions and checks only, as rows large enough to tap on a phone.
+let logging=location.hash==='#log';try{logging||=localStorage.getItem('quicklog')==='1'}catch{}
+function quick(){
+  return goals().map(g=>{
+    const c=CHECKS[g.mode],lifting=list('lifts').some(x=>x.goal===g.id&&!x.hidden&&x.log?.length);
+    const r=c?[`<li class="row">${check(`data-do="met" data-id="${esc(g.id)}" data-k="qm${esc(g.id)}" ${fromDevice(g,today)?'disabled':''}`,hit(g,today),c.name(g)+(g.mode==='sleep'?' last night':' today'))}</li>`]
+      :tasks(g).map(t=>{const n=logged(g,t).filter(x=>x.date===today).length,at=`data-goal="${esc(g.id)}" data-task="${esc(t.id)}"`,once=t.daily||lifting;
+        return`<li class="row"><button class="do" data-do="${once?'flip':'task'}" ${at} data-k="q${esc(g.id+t.id)}" aria-pressed="${n>0}"><i></i><span>${esc(lifting&&planned(g)?planned(g)+' workout':t.name)}</span>${n>1?`<span>${n}</span>`:''}</button>${n&&!once?`<button class="less" data-do="untask" ${at} data-k="u${esc(g.id+t.id)}" aria-label="Remove one ${esc(t.name)}">−</button>`:''}</li>`});
+    return r.length?`<section><h2 class="dim">${esc(g.name)}</h2><ul>${r.join('')}</ul></section>`:''}).join('');
+}
+$('log').onclick=()=>{logging=!logging;view=today;try{localStorage.setItem('quicklog',logging?'1':'0')}catch{}draw();scrollTo(0,0)};
+function options(){
+  const o='<option value="">No goal</option>'+goals().map(g=>`<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('');
+  for(const id of['q-goal','e-goal']){const e=$(id),v=e.value||e.dataset.want||'';if(e._h!==o&&document.activeElement!==e){e.innerHTML=o;e._h=o;e.value=v;if(e.selectedIndex<0)e.value=''}}
+}
+function draw(){
+  const b=block(),s=src(),ready=b&&KINDS.every(k=>s[k]);
+  $('test').hidden=!test;$('try').hidden=!!test||!ready;$('log').hidden=!ready;$('log').textContent=logging?'Full page':'Quick log';$('log').setAttribute('aria-pressed',logging);document.body.classList.toggle('log',!!ready&&logging);$('quick').hidden=!ready||!logging;
+  const open=list('short').filter(x=>!x.done).sort(byDue),done=list('short').filter(x=>x.done).sort((p,q)=>p.done<q.done?1:p.done>q.done?-1:num(q.at)-num(p.at));
+  put($('short'),open.map(item).join(''));
+  $('short-done').hidden=!done.length;$('short-done').firstElementChild.textContent=`Done (${done.length})`;put($('short-done').lastElementChild,done.map(item).join(''));
+  options();
+  if(!ready){$('head').textContent=s.settings&&s.goals&&!b?'no goals set up yet':'loading your goals';return}
+  $('h-day').parentElement.hidden=view===today; // only another day needs a heading
+  $('h-day').textContent=`Editing ${fmt(view,{weekday:'long',month:'long',day:'numeric'})}`;
+  const ev=events(),W=num(b.weeks),m=monday(today),n=weekNo(b,m),pts=a=>sum(a.map(e=>e.pts)).toLocaleString('en-US');
+  $('head').textContent=`It's ${fmt(today,{weekday:'long',month:'long',day:'numeric'})}. ${n>W?'This block is finished, time to reassess.':n>0?`Week ${n} of ${W}.`:''}`;
+  $('sum').textContent=`${pts(ev.filter(e=>inWeek(e.date,m)))} points this week, ${pts(ev)} in total`;
+  if(logging)put($('quick'),quick());
+  put($('heat'),heat(b,ev));
+  put($('board'),goals().map(g=>goalCard(g,b,ev)).join(''));
+  tick();
+  if(test){tell();keepDemo()}
+  moments(ev);
+}
+// Time left until midnight after the block's last day. The demo counts from its own date at the real time of day.
+function tick(){
+  const b=block();if(!b){$('clock').hidden=true;return}
+  const t=new Date(),n=gap(today,plus(b.start,num(b.weeks)*7))-1,s=n<0?0:86399-(t.getHours()*3600+t.getMinutes()*60+t.getSeconds()),two=x=>String(Math.floor(x)).padStart(2,'0');
+  const parts=[[String(Math.max(0,n)),n===1?'day':'days'],[two(s/3600),'hr'],[two(s/60%60),'min'],[two(s%60),'sec']];
+  $('clock').hidden=false;put($('clock'),parts.map(([v,u])=>`<span><b>${v}</b> ${u}</span>`).join('')+`<span class="dim end">${n<0?'This trimester is over':'Left in this trimester, ends '+fmt(plus(b.start,num(b.weeks)*7-1))}</span>`);
+}
+/* ---- a level-up or a new best turns the whole screen over for a moment ---- */
+// seen holds each goal's level and record at the last draw of the same data, so only a change made while watching counts.
+let seen=null,settled=false,turnT,endT;
+const turned=()=>!$('moment').hidden&&!$('moment').className;
+let queue=[]; // what is still to be shown, one screen each
+function turnBack(){clearTimeout(turnT);clearTimeout(endT);queue=[];$('moment').hidden=true;$('moment').className=''}
+function fade(ms){if(!turned())return;clearTimeout(endT);$('moment').style.setProperty('--out',ms+'ms');$('moment').className='out';endT=setTimeout(turnBack,ms)}
+// Shows the next one. The first waits for the light to open up; later ones take its place on the same white screen.
+function show(first){
+  const[a,b,c]=queue.shift();$('moment').innerHTML=`<p style="--d:${first?0:-.8}s"><span>${esc(a)}</span><b>${esc(b)}</b><span>${esc(c)}</span></p>`;
+  $('moment').hidden=false;endT=setTimeout(()=>onward(900),(playT?5200:7000)-(first?0:800));
+}
+function onward(ms){
+  if(!turned())return;if(!queue.length)return fade(ms);
+  clearTimeout(endT);$('moment').firstElementChild.className='gone';endT=setTimeout(()=>show(false),450);
+}
+function moments(ev){
+  const now={},news=[],from=test||real,old=seen?.from===from&&(test||settled)?seen.now:null;
+  for(const g of goals()){
+    const l=level(sum(ev.filter(e=>e.goal===g.id).map(e=>e.pts))),r=g.mode==='streak'||CHECKS[g.mode]?record(g):null,was=old?.[g.id];now[g.id]={l:l.l,fresh:!!r?.fresh};
+    if(!was)continue;
+    if(l.l>was.l)news.push([g.name,'Level '+l.l,`${l.need-l.xp} XP to level ${l.l+1}`]);
+    if(r?.fresh&&!was.fresh)news.push([CHECKS[g.mode]?.name(g)||g.name,'New best',`${pl(r.now,r.unit)} in a row, up from ${r.was}`]);
+  }
+  seen={from,now};if(!old)turnBack();if(!news.length)return;
+  if($('moment').className==='out')turnBack();
+  const waiting=turned()||queue.length;queue.push(...news);if(!waiting)turnT=setTimeout(()=>show(true),playT?0:300);
+}
+$('moment').onclick=()=>onward(300);
+document.addEventListener('keydown',e=>{if(turned()&&!['Tab','Shift','Control','Alt','Meta'].includes(e.key)){e.preventDefault();e.stopPropagation();onward(300)}},true);
+// Moving over a chart locks the cursor to the nearest day; the arrow keys step through them.
+let lit=null;
+function unlight(){if(lit){for(const e of lit.f.querySelectorAll('.guide,.tip'))e.hidden=true;lit=null}}
+function light(f,i){
+  const c=charts[f.dataset.chart];if(!c)return;i=Math.max(0,Math.min(c.n-1,i));if(lit?.f===f&&lit.i===i)return;if(lit?.f!==f)unlight();lit={f,i};
+  const g=f.querySelector('.guide'),t=f.querySelector('.tip'),w=f.querySelector('.c').clientWidth,x=c.x(i)*w;
+  g.hidden=t.hidden=false;g.style.left=x+'px';t.textContent=c.read(i);t.style.left=Math.max(0,Math.min(w-t.offsetWidth,x-3))+'px';
+}
+const follow=e=>{
+  const f=e.target.closest?.('[data-chart]'),c=f&&charts[f.dataset.chart];if(!c)return unlight();
+  const r=f.querySelector('.c').getBoundingClientRect(),q=(e.clientX-r.left)/r.width;let b=0;for(let i=1;i<c.n;i++)if(Math.abs(c.x(i)-q)<Math.abs(c.x(b)-q))b=i;light(f,b);
+};
+document.addEventListener('pointermove',follow);document.addEventListener('pointerdown',follow);
+document.addEventListener('focusout',unlight);
+document.addEventListener('keydown',e=>{const f=e.target.matches?.('[data-chart]')&&e.target,k={ArrowLeft:-1,ArrowRight:1}[e.key],c=f&&charts[f.dataset.chart];if(!c||!k)return;e.preventDefault();light(f,lit?.f===f?lit.i+k:c.n-1)});
+
+/* ---- actions ---- */
+const pending=new Set(); // sessions still being saved, so quick taps each get their own entry
+const find=(k,id)=>list(k).find(x=>x.id===id);
+document.addEventListener('click',e=>{
+  const t=e.target.closest('[data-do]');if(!t)return;const{do:a,id}=t.dataset;
+  if(a==='task'){
+    const g=t.dataset.goal,k=t.dataset.task,date=view,base=date+'~'+g+'~'+k,ids=new Set([...list('ticks').map(x=>x.id),...pending]);let n=1;
+    if(find('goals',g)?.tasks?.find(x=>x.id===k)?.daily){ // a daily session is a plain on and off check
+      const xs=list('ticks').filter(x=>x.goal===g&&x.task===k&&x.date===date);
+      if(xs.length||pending.has(base)){for(const x of xs)save('ticks/'+x.id,r=>r.delete());return}}
+    while(ids.has(n>1?base+'~'+n:base))n++;
+    const to=n>1?base+'~'+n:base;pending.add(to);save('ticks/'+to,r=>r.set({goal:g,task:k,date})).then(()=>pending.delete(to));
+  }else if(a==='flip'){
+    const xs=list('ticks').filter(x=>x.goal===t.dataset.goal&&x.task===t.dataset.task&&x.date===view),date=view;
+    if(xs.length)for(const x of xs)save('ticks/'+x.id,r=>r.delete());else save('ticks/'+date+'~'+t.dataset.goal+'~'+t.dataset.task,r=>r.set({goal:t.dataset.goal,task:t.dataset.task,date}));
+  }else if(a==='csv'){$('csv').dataset.goal=id;$('csv').click()
+  }else if(a==='untask'){
+    const x=list('ticks').filter(x=>x.goal===t.dataset.goal&&x.task===t.dataset.task&&x.date===view).sort((p,q)=>p.id.length-q.id.length||(p.id<q.id?-1:1)),daily=find('goals',t.dataset.goal)?.tasks?.find(q=>q.id===t.dataset.task)?.daily;
+    for(const q of daily?x:x.slice(-1))save('ticks/'+q.id,r=>r.delete());
+  }else if(a==='met'){
+    const g=find('goals',id),k=CHECKS[g?.mode]?.task,date=view;if(k)save('ticks/'+date+'~'+id+'~'+k,ticked(g,date)?r=>r.delete():r=>r.set({goal:id,task:k,date}));
+  }else if(a==='short'){
+    const x=find('short',id);if(!x)return;const was=x.done||null,done=was?null:today;
+    save('short/'+id,r=>r.update({done})).then(ok=>ok&&done&&say(`Done, plus ${pl(num(x.pts))}`,()=>save('short/'+id,r=>r.update({done:was}))));
+  }else if(a==='piece'||a==='reopen'){
+    const x=find('miles',id);if(!x)return;const was=x.pieces||[];
+    const i=a==='piece'?+t.dataset.i:was.reduce((m,p,j)=>p.done&&(m<0||p.done>=was[m].done)?j:m,-1);if(!was[i])return;
+    const pieces=was.map((p,j)=>j===i?{...p,done:p.done?null:view}:p);
+    save('miles/'+id,r=>r.update({pieces})).then(ok=>{if(!ok||!pieces[i].done)return;
+      const all=pieces.every(p=>p.done);say(all?`Subgoal complete, plus ${PIECE+num(x.pts)} points`:`Piece finished, plus ${PIECE} points`,()=>save('miles/'+id,r=>r.update({pieces:was})))});
+  }else if(a==='day'){view=id;draw()}
+  else{const k={edit:'short','sub-edit':'miles',target:'goals'}[a],x=k&&find(k,id);if(x)openEdit({...x,k})}
+});
+const E={title:'e-title',pts:'e-pts',target:'e-target',bed:'e-bed',kcal:'e-kcal',protein:'e-protein',carbs:'e-carbs',fat:'e-fat',due:'e-due',goal:'e-goal',list:'e-list'};
+function openEdit(x){const m=x.k==='miles'?find('goals',x.goal)?.mode:x.k==='goals'?'t-'+x.mode:x.k;if(x.pieces&&x.list==null)x.list=x.pieces.map(p=>p.t).join('\n');if(x.macros)x={...x,...x.macros};
+  editing={id:x.id,k:x.k,mode:x.mode};$('h-ed').textContent=x.k==='miles'?'Edit subgoal':m==='t-sleep'?'Sleep targets':m==='t-weight'?'Daily food targets':'Edit goal';
+  for(const l of $('e-form').querySelectorAll('[data-for]'))l.hidden=!l.dataset.for.split(' ').includes(m);
+  $('e-goal').dataset.want=x.goal||'';for(const[f,i]of Object.entries(E))$(i).value=x[f]??'';if($('e-goal').selectedIndex<0)$('e-goal').value='';$('ed').showModal()}
+$('e-del').onclick=()=>{const x=editing&&find('short',editing.id);$('ed').close();if(x)save('short/'+x.id,r=>r.delete()).then(ok=>ok&&say('Deleted',()=>save('short/'+x.id,r=>r.set(strip(x)))))};
+$('e-no').onclick=()=>$('ed').close();$('ed').onclose=()=>editing=null;
+$('e-form').onsubmit=async e=>{e.preventDefault();if(!editing)return;const{id,k}=editing,title=$('e-title').value.trim(),due=$('e-due').value||null;let o;
+  if(k==='goals'){
+    if(editing.mode==='sleep'){const t=+$('e-target').value;if(!(t>0))return $('e-target').focus();if(!$('e-bed').value)return $('e-bed').focus();o={target:t,bed:$('e-bed').value}}
+    else{const macros={};for(const[f]of FOOD){const v=+$('e-'+f).value;if(!(v>0))return $('e-'+f).focus();macros[f]=v}o={macros}}}
+  else{if(!title)return $('e-title').focus();
+    if(k==='miles'){const old=find('miles',id),m=find('goals',old?.goal)?.mode;if(!due)return $('e-due').focus();o={title,due};
+      if(m==='pieces'){const had=[...(old.pieces||[])];o.pieces=$('e-list').value.split('\n').map(s=>s.trim()).filter(Boolean).slice(0,40).map(t=>{const i=had.findIndex(p=>p.t===t);return i<0?{t,done:null}:had.splice(i,1)[0]})}}
+    else o={title,pts:+$('e-pts').value,due,goal:$('e-goal').value||null}}
+  if(await save(k+'/'+id,r=>r.update(o)))$('ed').close()};
+// Size, due date and goal only show while a goal is being added.
+const opts=()=>$('q-opts').hidden=!($('q-title').value||$('q-form').contains(document.activeElement));
+$('q-title').addEventListener('input',opts);$('q-form').addEventListener('focusin',opts);document.addEventListener('click',e=>{if(!$('q-title').value&&!$('q-form').contains(e.target)){$('q-title').blur();$('q-opts').hidden=true}});
+const pick=()=>$('q-pick').hidden=$('q-due').value!=='pick';
+$('q-due').onchange=()=>{pick();if($('q-due').value==='pick'){if(!$('q-date').value)$('q-date').value=plus(today,7);$('q-date').focus()}};
+$('q-form').onsubmit=async e=>{e.preventDefault();
+  const title=$('q-title').value.trim();if(!title){$('q-title').focus();return}
+  if(!src().short||(!db&&!test)){say('Your goals are still loading. Try again in a moment.');return}
+  const v=$('q-due').value,due=v===''?null:v==='pick'?$('q-date').value||null:v==='w'?plus(monday(today),6):plus(today,+v);
+  const o={title,pts:+document.querySelector('[name=q]:checked').value,due,goal:$('q-goal').value||null,done:null,at:Date.now()};
+  $('q-title').value='';$('q-title').focus();
+  const id=test?'t'+Date.now():db.collection('short').doc().id;
+  if(await save('short/'+id,r=>r.set(o))){$('q-1').checked=true;$('q-due').value='';$('q-date').value='';$('q-goal').value='';pick()}
+  else if(!$('q-title').value)$('q-title').value=title};
+$('d-now').onclick=()=>{view=today;draw()};
+$('undo').onclick=()=>{$('toast').hidden=true;undoFn?.()};
+setInterval(()=>{const k=key(new Date());if(!test&&k!==today){if(view===today)view=k;today=k;draw()}else tick()},1000);
+
+/* ---- Strong export: adds its workouts to lifts/<id>, and checks off each workout day of this block ---- */
+function rows(text){ // CSV or semicolon file to arrays of cells, quotes respected
+  text=text.replace(/^\uFEFF/,'');const head=text.slice(0,text.indexOf('\n')),sep=head.split(';').length>head.split(',').length?';':',',out=[[]];let c='',q=false;
+  for(let i=0;i<text.length;i++){const x=text[i];
+    if(q){if(x!=='"')c+=x;else if(text[i+1]==='"'){c+='"';i++}else q=false}
+    else if(x==='"')q=true;else if(x===sep){out.at(-1).push(c);c=''}
+    else if(x==='\n'){out.at(-1).push(c);c='';out.push([])}else if(x!=='\r')c+=x}
+  out.at(-1).push(c);return out.filter(r=>r.length>1);
+}
+function readStrong(text){
+  const[h,...body]=rows(text),at=n=>h.findIndex(x=>x.trim().toLowerCase().startsWith(n)),D=at('date'),W=at('workout name'),E=at('exercise name'),O=at('set order'),K=at('weight'),R=at('reps');
+  if([D,W,E,O,K,R].some(i=>i<0))return null;
+  const kg=/kg/i.test(h[K]),ex={},days=new Set();
+  for(const r of body){const d=(r[D]||'').slice(0,10);if(!/^\d{4}-\d\d-\d\d$/.test(d)||!/^\d+$/.test(r[O]||''))continue;days.add(d);
+    const x=ex[r[E].trim()]??={sets:{},groups:{}},g=r[W].replace(/\(.*?\)/g,'').trim()||'Other';x.groups[g]=(x.groups[g]||0)+(/workout/i.test(g)?.001:1);
+    (x.sets[d]??=[]).push([num(r[K])*(kg?2.20462:1),num(r[R])])}
+  return days.size?{days,ex}:null;
+}
+async function importStrong(file,goal){
+  let f=null;try{f=readStrong(await file.text())}catch{}
+  if(!f){say("That file doesn't look like a Strong export. Nothing was changed.");return}
+  const had=new Set(list('lifts').flatMap(x=>x.log.map(l=>l.d))),jobs=[],r1=n=>Math.round(n*10)/10;
+  for(const[name,x]of Object.entries(f.ex)){
+    const old=list('lifts').find(l=>l.name===name),by=Object.fromEntries((old?.log||[]).map(l=>[l.d,l]));
+    if(old?.hidden)continue; // taken off the page on purpose
+    let news=!old;
+    for(const[d,s]of Object.entries(x.sets)){const l={d,w:r1(mean(s.map(q=>q[0]))),r:r1(mean(s.map(q=>q[1])))},was=by[d];if(!was||Math.abs(was.w-l.w)>.11||Math.abs(was.r-l.r)>.11){by[d]=l;news=true}}
+    if(!news)continue;
+    const log=Object.values(by).sort((a,b)=>a.d<b.d?-1:1);
+    const group=old?.group||Object.entries(x.groups).sort((a,b)=>b[1]-a[1])[0][0],id=old?.id||name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'exercise';
+    jobs.push(['lifts/'+id,{goal,name,group,log}])}
+  const t=tasks(find('goals',goal)||{})[0],done=t?[...f.days].filter(d=>d>=block().start&&d<=today&&!list('ticks').some(x=>x.goal===goal&&x.task===t.id&&x.date===d)):[];
+  for(const d of done)jobs.push([`ticks/${d}~${goal}~${t.id}`,{goal,task:t.id,date:d}]);
+  for(const[p,o]of jobs)if(!await save(p,r=>r.set(o)))return;
+  const fresh=[...f.days].filter(d=>!had.has(d)).length;
+  say(fresh||jobs.length?`${pl(fresh,'new workout')} added from Strong${done.length?`, ${done.length} checked off`:''}`:'Your lifts are already up to date');
+}
+$('csv').onchange=()=>{const f=$('csv').files[0],g=$('csv').dataset.goal;$('csv').value='';if(f)importStrong(f,g)};
+
+/* ---- demo: the same page on made-up watch, glasses and session entries held in memory ---- */
+// "mine" starts tomorrow from the real entries: only the devices are simulated, sessions are logged by hand,
+// and the copy is kept in settings/demo so it is still there after a reload.
+// The sample week is written out so it can be followed day by day. sleep: hours, time asleep. food: kcal, protein, carbs, fat.
+const DEMO=[
+  {sleep:[7.3,'23:42'],food:[2480,112,341,70],kg:69.8,wo:'Push',did:['code','block','foot'],pieces:1},
+  {sleep:[8.2,'22:51'],food:[2740,131,388,77],kg:70.1,did:['code','code','push','foot'],pieces:1},
+  {sleep:[8.1,'22:47'],food:[2715,128,384,76],kg:69.9,wo:'Pull',did:['block','slow'],pieces:1},
+  {sleep:[8.4,'22:38'],food:[2790,134,392,79],kg:70.3,did:['code','video','foot'],pieces:1},
+  {sleep:[6.8,'00:25'],food:[2310,104,322,68],kg:70.2,wo:'Abs',did:['log'],pieces:0},
+  {sleep:[8.3,'22:55'],food:[2760,129,390,78],kg:70.4,did:['block','slow','push'],pieces:2},
+  {sleep:[8.5,'22:44'],food:[2730,133,383,75],kg:70.3,did:['foot'],pieces:1}];
+// The month: a slow start, a bad few days in week 3, then steadier than before.
+const MONTH=31,LATER=[{on:2,by:4,title:'Email a lab about rotations',pts:3},{on:9,by:11,title:'Book a posture check',pts:1},{on:17,by:22,title:'Update resume',pts:3},{on:24,by:29,title:'Ask a friend to review my repo',pts:5}];
+const HOW={month:t=>{const n=t*num(block().weeks)*7;return n>=15&&n<19?.3:Math.min(.97,.66+.33*n/30)},mine:()=>.85,week:()=>.85,steady:()=>.8,slow:t=>.95-.75*t,strong:()=>.97};
+function live1(d){ // everything that happens on day d; in "mine" only what the devices send
+  const b=block(),r=test.rnd,D=test.data,n=gap(b.start,d),wd=(day(d).getDay()+6)%7,p=HOW[test.how](n/(num(b.weeks)*7)),q=x=>Math.round(x*10)/10,s=test.how==='week'&&DEMO[n];
+  const G=m=>D.goals.find(g=>g.mode===m),tick=(g,t)=>{const k=d+'~'+g.id+'~'+t.id,c=D.ticks.filter(x=>x.id===k||x.id.startsWith(k+'~')).length;D.ticks.push({id:c?k+'~'+(c+1):k,goal:g.id,task:t.id,date:d})};
+  const zz=G('sleep'),h=s?s.sleep[0]:num(zz.target)-1.5+p*1.9+(r()-.5)*1.4,deep=q(h*(.14+r()*.06)),rem=q(h*(.2+r()*.06)),at=Math.round(mins(zz.bed)+(.75-p)*70+(r()-.5)*60)%1440;
+  D.sleep.push({id:d,deep,rem,core:q(h-deep-rem),awake:q(.2+r()*.5),start:s?s.sleep[1]:String(Math.floor(at/60)).padStart(2,'0')+':'+String(at%60).padStart(2,'0')});
+  const mac=G('weight').macros,good=r()<p*.85;D.food.push({id:d,...Object.fromEntries(FOOD.map(([k],i)=>[k,s?s.food[i]:Math.round(num(mac[k])*(good?1+r()*.05:.78+r()*.24))]))});
+  test.kg=s?s.kg:(test.kg??70)+(p-.45)*.055;D.weight.push({id:d,kg:s?s.kg:q(test.kg+(r()-.5)*.8)});
+  if(test.how==='mine')return;
+  for(const g of D.goals)for(const t of tasks(g)){
+    const had=D.ticks.filter(x=>x.goal===g.id&&x.task===t.id&&inWeek(x.date,monday(d))).length,lifting=D.lifts.some(x=>x.goal===g.id);
+    const k=s?lifting?+!!s.wo:s.did.filter(x=>x===t.id).length:+(had<num(t.per)&&r()<p*Math.min(1,(num(t.per)-had)/(7-wd)*1.15));
+    for(let i=0;i<k;i++)tick(g,t);
+    if(k&&lifting){const wo=s?s.wo:['Push','Pull','Abs'][D.ticks.filter(x=>x.goal===g.id&&x.task===t.id&&x.date<d).length%3];
+      for(const x of D.lifts.filter(x=>x.goal===g.id&&!x.hidden&&x.group===wo).sort((a,c)=>c.log.length-a.log.length).slice(0,4)){const l=x.log.at(-1);let w=num(l.w),e=num(l.r)+(r()-.25)*1.2*p+(wo==='Abs'?.6*p:0);if(e>9.5){w=Math.round(w*1.04/2.5)*2.5+(w<30?2.5:0);e=6.5}x.log.push({d,w,r:q(Math.max(4,e))})}}}
+  if(test.how==='month')for(const x of LATER){if(n===x.on)D.short.push({id:'m'+x.on,title:x.title,pts:x.pts,due:plus(d,x.by-x.on+1),goal:null,done:null,at:x.on});if(n===x.by)D.short.find(q=>q.id==='m'+x.on).done=d}
+  for(let i=s?s.pieces:+(r()<(test.how==='month'?.62:.38)*p*p);i>0;i--){const x=D.miles.filter(x=>x.goal===G('pieces').id).sort(byDue).find(x=>x.pieces?.some(q=>!q.done));if(x)x.pieces.find(q=>!q.done).done=d}
+}
+const seeded=s=>()=>{s=s*16807%2147483647;return s/2147483647};
+// The month plays by itself, one day at a time, until it is paused or done.
+let playT=null;
+const stop=()=>{clearInterval(playT);playT=null};
+const nextDay=()=>{today=plus(today,1);live1(today);view=today;draw()};
+function play(){
+  if(gap(block().start,today)>=MONTH-1)startTest('month',1);
+  stop();playT=setInterval(()=>{if(document.hidden||!$('moment').hidden)return;nextDay();if(gap(block().start,today)>=MONTH-1){stop();tell()}},1000);tell();
+}
+let kept='',keepT,lastMine=null;
+function startMine(over){
+  const old=!over&&(lastMine||real.settings.find(x=>x.id==='demo'));$('t-jump').value='mine,1';
+  if(old){test={how:'mine',rnd:seeded(gap(block().start,old.day)*7919+11),kg:old.kg,data:JSON.parse(old.data)};today=old.day;
+    for(const g of test.data.goals){const r=real.goals.find(x=>x.id===g.id);if(r)g.tasks=JSON.parse(JSON.stringify(r.tasks||[]))}}
+  else{today=plus(key(new Date()),1);test={how:'mine',rnd:seeded(gap(block().start,today)*7919+11),kg:real.weight.map(x=>x).sort((a,b)=>a.id<b.id?-1:1).at(-1)?.kg,data:JSON.parse(JSON.stringify({...real,settings:real.settings.filter(x=>x.id!=='demo')}))};live1(today)}
+  view=today;$('toast').hidden=true;draw();
+}
+function keepDemo(){
+  if(test.how!=='mine'||!db)return;const data=JSON.stringify(test.data);if(data===kept)return;kept=data;
+  const o={day:today,kg:test.kg??null,data};lastMine=o;clearTimeout(keepT);keepT=setTimeout(()=>db.doc('settings/demo').set(o).catch(()=>{kept=''}),700);
+}
+function startTest(how,days){
+  const rnd=seeded(20270104),copy=k=>JSON.parse(JSON.stringify(real[k]||[]));
+  test={how,rnd,n:days,data:{settings:copy('settings'),goals:copy('goals'),miles:copy('miles').map(x=>x.pieces?{...x,pieces:x.pieces.map(p=>({...p,done:null}))}:x),lifts:copy('lifts').map(x=>({...x,log:x.log.filter(l=>l.d<block().start)})).filter(x=>x.log.length),ticks:[],sleep:[],weight:[],food:[],
+    short:how==='month'?[]:[{id:'o1',title:'Email a lab about rotations',pts:3,due:plus(real.settings.find(x=>x.id==='block').start,4),goal:null,done:null,at:1}]}};
+  for(let i=0;i<days;i++){today=plus(block().start,i);live1(today)}
+  view=today;$('toast').hidden=true;draw();
+}
+function tell(){ // one line on what the devices sent and what was done that day
+  const n=gap(block().start,today)+1,f=(k)=>list(k).find(x=>x.id===today),z=f('sleep'),e=f('food'),kg=f('weight'),count={};
+  for(const x of list('ticks'))if(x.date===today){const t=list('goals').find(g=>g.id===x.goal)?.tasks?.find(t=>t.id===x.task);if(t)count[t.name.split(',')[0]]=(count[t.name.split(',')[0]]||0)+1}
+  const wo=list('lifts').find(x=>x.log.at(-1)?.d===today)?.group,done=list('miles').flatMap(x=>x.pieces||[]).filter(p=>p.done===today).length;
+  const you=Object.entries(count).map(([k,c])=>(wo&&/workout/i.test(k)?wo+' workout':k)+(c>1?' ×'+c:'')).concat(done?[pl(done,'piece')+' finished']:[]);
+  const mine=test.how==='mine',ev=events(),all=sum(ev.map(e=>e.pts)),now=sum(ev.filter(e=>e.date===today).map(e=>e.pts));
+  const month=test.how==='month';$('t-play').hidden=!month;$('t-play').textContent=playT?'Pause':n>=MONTH?'Play again':'Play';$('t-say').setAttribute('aria-live',playT?'off':'polite');
+  $('t-over').hidden=!mine;$('t-back').hidden=mine;$('t-day').disabled=n>=num(block().weeks)*7;
+  const dev=`Watch: ${one(asleep(z))} h asleep from ${clock(mins(z.start))}. Glasses: ${e.kcal.toLocaleString('en-US')} calories, ${e.protein} g protein, ${one(kg.kg)} kg.`;
+  if(mine){$('t-head').textContent=`Demo. Your own entries carried over to ${fmt(today,{weekday:'long',month:'long',day:'numeric'})}, with a simulated watch and glasses.`;
+    $('t-say').textContent=`${dev} Points: ${(all-now).toLocaleString('en-US')} carried over + ${now} today = ${all.toLocaleString('en-US')}.`;return}
+  if(month&&n===MONTH&&!playT){ // the month in one line
+    const lv=goals().map(g=>`${g.name.toLowerCase()} ${level(sum(ev.filter(e=>e.goal===g.id).map(e=>e.pts))).l}`),ps=list('miles').flatMap(x=>x.pieces||[]).filter(p=>p.done).length,k=list('ticks').length;
+    $('t-head').textContent=`Demo month finished: ${all.toLocaleString('en-US')} points from ${k} sessions and ${ps} finished pieces.`;$('t-say').textContent=`Levels: ${lv.join(', ')}.`;$('t-back').disabled=false;return}
+  $('t-head').textContent=`Demo, day ${n}. Watch and glasses connected, all entries simulated.`;
+  $('t-say').textContent=`${dev} You: ${you.join(', ')||'rest day'}.`;
+  $('t-back').disabled=n<2;
+}
+$('try').onclick=()=>{$('t-jump').value='month,1';startTest('month',1);play();scrollTo(0,0)};
+$('t-jump').onchange=()=>{stop();const[h,n]=$('t-jump').value.split(',');if(h==='mine')startMine();else{startTest(h,+n);if(h==='month')play()}};
+$('t-play').onclick=()=>{if(playT){stop();tell()}else play()};
+$('t-over').onclick=()=>startMine(true);
+$('t-back').onclick=()=>{stop();startTest(test.how,gap(block().start,today))};
+$('t-day').onclick=()=>{stop();nextDay()};
+$('t-off').onclick=()=>{stop();test=null;$('toast').hidden=true;today=view=key(new Date());draw()};
+
+/* ---- your saved entries, in Supabase ----
+   This key is meant to be public. It opens nothing by itself: the database only returns rows to the person who signed in. */
+const SITE='https://sofvjkfppdhkugoderbv.supabase.co',KEY='sb_publishable_qNazpqpWOErhHy1Wt1ziyg_x9m2AMWZ';
+const sb=self.supabase.createClient(SITE,KEY,{auth:{storageKey:'goal-tracker',detectSessionInUrl:false}});
+const note=t=>{$('note').textContent=t;$('note').hidden=!t};
+const PAGE=1000,LOST="Your saved goals can't be reached right now. This page keeps trying.";
+let who=null,stamp='',changes=0,writing=0,pulling=null;
+const answer=({data,error,status})=>{if(error){const e=new Error(error.message);e.code=!status||status>=500?'unavailable':error.code;throw e}return data};
+const table=()=>sb.from('entries');
+// Shows a saved change at once, then the next check compares it with the database.
+function keep(k,id,data){
+  const a=(real[k]||[]).filter(x=>x.id!==id);if(data)a.push({...data,id});
+  real[k]=a.sort((p,q)=>p.id<q.id?-1:1);if(!test)draw();
+}
+async function change(user,fn){writing++;try{const r=await fn();if(who===user)r()}finally{writing--;changes++}}
+const doc=path=>{const at=path.indexOf('/'),kind=path.slice(0,at),id=path.slice(at+1),user=who;return{id,
+  set:data=>change(user,async()=>{answer(await table().upsert({owner:user,kind,id,data},{onConflict:'owner,kind,id'}));return()=>keep(kind,id,data)}),
+  update:patch=>change(user,async()=>{const data=answer(await sb.rpc('merge_entry',{p_kind:kind,p_id:id,p_patch:patch}));if(!data)throw new Error('This entry is gone');return()=>keep(kind,id,data)}),
+  delete:()=>change(user,async()=>{answer(await table().delete().match({owner:user,kind,id}));return()=>keep(kind,id,null)})}};
+const store={doc,collection:k=>({doc:()=>doc(k+'/'+crypto.randomUUID())})};
+// Reads everything, but only when something changed since the last read, here or on another device.
+async function pull(){
+  if(!who||pulling)return pulling;
+  const user=who;
+  pulling=(async()=>{
+    try{
+      const now=answer(await sb.rpc('entries_stamp'));
+      if(now!==stamp&&!writing){
+        const before=changes,rows=[];
+        for(let from=0;;from+=PAGE){const got=answer(await table().select('kind,id,data').order('kind').order('id').range(from,from+PAGE-1));rows.push(...got);if(got.length<PAGE)break}
+        if(user!==who||before!==changes||writing)return; // something was saved meanwhile: the next check reads again
+        for(const k of KINDS)real[k]=rows.filter(r=>r.kind===k).map(r=>({...r.data,id:r.id})).sort((p,q)=>p.id<q.id?-1:1);
+        stamp=now;db=store;if(!test)draw();settled=true;
+      }
+      if(user===who)note('');
+    }catch(e){console.error(e);if(user===who)note(LOST)}
+  })().finally(()=>pulling=null);
+  return pulling;
+}
+function session(s){
+  const id=s?.user?.id||null;if(id===who&&(id||!$('in').hidden))return;
+  who=id;stamp='';db=null;settled=false;seen=null;lastMine=null;kept='';clearTimeout(keepT);stop();test=null;undoFn=null;$('toast').hidden=true;if($('ed').open)$('ed').close();
+  today=view=key(new Date());for(const k of KINDS)real[k]=null;
+  for(const i of['short','heat','board','quick','clock','sum']){$(i).innerHTML='';$(i)._h=null}
+  document.body.classList.toggle('away',!id);$('in').hidden=!!id;$('out').hidden=!id;note('');draw();
+  if(id)pull();
+}
+$('in').onsubmit=async e=>{e.preventDefault();
+  const say=t=>{$('in-note').textContent=t;$('in-note').hidden=!t};say('');$('in-go').disabled=true;
+  const{error}=await sb.auth.signInWithPassword({email:$('in-email').value.trim(),password:$('in-pass').value});
+  $('in-go').disabled=false;
+  if(!error){$('in-pass').value='';return}
+  say(error.code==='invalid_credentials'?"That email and password don't match.":error.code==='email_not_confirmed'?'This login still needs its email confirmed.':!error.status||error.status>=500?"The sign-in service can't be reached. Check your connection and try again.":error.status===429?'Too many tries. Wait a minute, then try again.':error.message)};
+$('out').onclick=()=>sb.auth.signOut({scope:'local'});
+// Another device's entries show up within half a minute, or as soon as you come back to this page.
+setInterval(()=>{if(!document.hidden)pull()},30000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)pull()});addEventListener('online',()=>pull());addEventListener('focus',()=>pull());
+draw();
+sb.auth.onAuthStateChange((event,s)=>setTimeout(()=>session(s))); // also runs once at the start, with the saved sign-in
+}

@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Goal tracker</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; manifest-src 'self'; connect-src https://sofvjkfppdhkugoderbv.supabase.co; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex">
+<link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="icon.png"><link rel="manifest" href="manifest.json">
+<meta name="apple-mobile-web-app-title" content="Goals">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital@0;1&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<div id="test" role="region" aria-label="Demo" hidden><p><b id="t-head"></b></p><p id="t-say" class="dim" aria-live="polite"></p>
+<div class="b"><button id="t-play">Play</button><button id="t-back">Back</button><button id="t-day">Next day</button><button id="t-over">Start over</button><button id="t-off">Exit</button>
+<select id="t-jump" aria-label="Skip ahead"><option value="month,1">A month, playing by itself</option><option value="mine,1">My entries, from tomorrow</option><option value="week,1">Sample week, day by day</option><option value="steady,46">6 weeks, steady</option><option value="slow,46">6 weeks, falling behind</option><option value="strong,81">12 weeks, strong</option></select></div></div>
+<p id="note" role="alert" hidden></p>
+<form id="in" hidden><h1>Goal tracker</h1>
+<label class="f">Email <input type="email" id="in-email" autocomplete="username" required></label>
+<label class="f">Password <input type="password" id="in-pass" autocomplete="current-password" required></label>
+<p id="in-note" role="alert" class="late" hidden></p>
+<button class="main" id="in-go">Sign in</button></form>
+<div class="hd"><h1 id="head">loading your goals</h1><div class="tools"><button id="log" class="plain" aria-pressed="false" hidden>Quick log</button><button id="try" class="plain" hidden>Demo</button><button id="out" class="plain" hidden>Sign out</button></div></div>
+<p class="dim" id="sum"></p>
+<p id="clock" role="timer" hidden></p>
+<div id="quick" hidden></div>
+<div class="grid">
+<section aria-labelledby="h-short"><h2 id="h-short">Short-term goals</h2>
+<ul id="short"></ul>
+<form class="add" id="q-form" autocomplete="off">
+<input id="q-title" aria-label="New short-term goal" placeholder="Add a goal" maxlength="200"><button class="main" id="q-add">Add</button>
+<div class="opts" id="q-opts" hidden>
+<fieldset id="q-size" aria-label="Size"><label><input type="radio" name="q" id="q-1" value="1" checked><span>Small</span></label><label><input type="radio" name="q" id="q-3" value="3"><span>Medium</span></label><label><input type="radio" name="q" id="q-5" value="5"><span>Hard</span></label></fieldset>
+<label class="f">Due <select id="q-due"><option value="">Any time</option><option value="0">Today</option><option value="1">Tomorrow</option><option value="w">This Sunday</option><option value="pick">Pick a date</option></select></label>
+<label class="f" id="q-pick" hidden>Date <input type="date" id="q-date"></label>
+<label class="f">Part of <select id="q-goal"><option value="">No goal</option></select></label>
+</div></form>
+<details id="short-done" hidden><summary class="dim"></summary><ul></ul></details></section>
+<section id="heat"></section>
+</div>
+<div class="hd day" hidden><h2 id="h-day"></h2><button id="d-now" class="plain">Back to today</button></div>
+<div class="grid" id="board"></div>
+</main>
+<input type="file" id="csv" accept=".csv,text/csv,text/comma-separated-values" aria-label="Strong CSV" hidden>
+<div id="moment" role="status" hidden></div>
+<div id="toast" role="status" hidden><span></span><button id="undo">Undo</button></div>
+<dialog id="ed" aria-labelledby="h-ed"><h2 id="h-ed">Edit goal</h2><form id="e-form">
+<label class="f" data-for="short pieces">Name <input id="e-title" maxlength="200"></label>
+<label class="f" data-for="short">Size <select id="e-pts"><option value="1">Small, 1 point</option><option value="3">Medium, 3 points</option><option value="5">Hard, 5 points</option></select></label>
+<label class="f" data-for="pieces">Pieces, one per line <textarea id="e-list" rows="7"></textarea></label>
+<label class="f" data-for="t-sleep">Hours asleep <input type="number" id="e-target" min="1" max="14" step="0.25"></label>
+<label class="f" data-for="t-sleep">Asleep by <input type="time" id="e-bed"></label>
+<label class="f" data-for="t-weight">Calories <input type="number" id="e-kcal" min="1" step="1"></label>
+<label class="f" data-for="t-weight">Protein, g <input type="number" id="e-protein" min="1" step="1"></label>
+<label class="f" data-for="t-weight">Carbs, g <input type="number" id="e-carbs" min="1" step="1"></label>
+<label class="f" data-for="t-weight">Fat, g <input type="number" id="e-fat" min="1" step="1"></label>
+<label class="f" data-for="short pieces">Due <input type="date" id="e-due"></label>
+<label class="f" data-for="short">Part of <select id="e-goal"></select></label>
+<div class="end"><button type="button" class="plain" id="e-del" data-for="short">Delete</button><button type="button" id="e-no">Cancel</button><button class="main">Save</button></div></form></dialog>
+<script src="supabase.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
