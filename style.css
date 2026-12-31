@@ -47,7 +47,9 @@ mark{background:var(--ink);color:var(--bg);font-size:15px;line-height:1.3;paddin
 @keyframes show{from{opacity:0}}@keyframes hide{to{opacity:0}}
 @keyframes swell{0%{transform:scale(.25)}70%{opacity:1}100%{opacity:0;transform:scale(3)}}
 @keyframes glow{0%{opacity:0;filter:blur(28px);transform:scale(.86);text-shadow:0 0 60px #000,0 0 160px #000}55%{opacity:1;filter:blur(3px);text-shadow:0 0 40px #0009,0 0 120px #0006}100%{filter:blur(0);transform:none}}
-.day{margin-top:44px;border-bottom:1.5px solid var(--ink)}.streak+ul{margin-top:8px}ul+.cols,ul+.lifts{margin-top:14px}.subs{gap:10px 52px}.subs .row{align-content:start;grid-template-columns:minmax(0,1fr) auto}
+.day{margin-top:44px;border-bottom:1.5px solid var(--ink)}.streak+ul{margin-top:8px}ul+.cols,ul+.lifts{margin-top:14px}/* subgoals run down the left column by due date, then down the right one */
+@media(min-width:721px){.subs{grid-auto-flow:column;grid-template-rows:repeat(var(--rows),auto)}}
+.subs{gap:10px 52px}.subs .row{align-content:start;grid-template-columns:minmax(0,1fr) auto}
 .part{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:center;grid-column:1/-1}.part .fill{height:5px;margin:0}.part span{line-height:1.2}
 #clock{margin-top:28px;font-variant-numeric:tabular-nums lining-nums;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 22px}#clock span{white-space:nowrap}#clock b{font-size:clamp(44px,9vw,76px);line-height:1.1;letter-spacing:-.01em;margin-right:3px}#clock .end{display:block;flex-basis:100%}
 #quick{margin-top:28px;display:grid;gap:28px}#quick .row{grid-template-columns:minmax(0,1fr) auto;border-bottom:1px solid var(--rule)}#quick .do{min-height:60px;font-size:22px;grid-template-columns:16px minmax(0,1fr) auto;gap:14px}#quick .do i{width:16px;height:16px}#quick .less{width:52px;min-height:60px}
