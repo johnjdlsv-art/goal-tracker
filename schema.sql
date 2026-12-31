@@ -122,7 +122,8 @@ create table public.device_keys (
   hash text not null unique check (hash ~ '^[0-9a-f]{64}$'),
   made_at timestamptz not null default now(),
   sleep_at timestamptz,
-  strong_at timestamptz
+  strong_at timestamptz,
+  sleep_say text -- what the last sleep export led to, shown under Connect iPhone
 );
 alter table public.device_keys enable row level security;
 revoke all on public.device_keys from anon, authenticated;

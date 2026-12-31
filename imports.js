@@ -83,9 +83,12 @@ function planStrong(f,{lifts,ticks,goal,task,start,today}){
 }
 
 /* ---- sleep: one row a night, dated by the morning you woke up ----
-   Health Auto Export sends times as "2026-12-31 07:10:00 -0500", in the zone the phone is in when it sends. */
-function time(s){const m=/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) ([+-])(\d\d):?(\d\d)$/.exec(String(s??''));if(!m)return null;
-  const tz=(m[3]==='-'?-1:1)*(+m[4]*60+ +m[5]),at=Date.parse(m[1]+'T'+m[2]+'Z')-tz*6e4;return Number.isFinite(at)?{at,tz}:null}
+   Health Auto Export sends times as "2026-12-31 07:10:00 -0500", or "2026-12-31 7:10:00 AM -0500" on a phone with a
+   12-hour clock, in the zone the phone is in when it sends. */
+function time(s){
+  const m=/^(\d{4}-\d\d-\d\d)[T ](\d{1,2}):(\d\d)(?::(\d\d)(?:\.\d+)?)? ?([ap])?\.?(?:m\.?)? ?(?:(Z)|([+-])(\d\d):?(\d\d))$/i.exec(String(s??'').replace(/[\s\u00a0\u202f]+/g,' ').trim());if(!m)return null;
+  let h=+m[2];if(m[5])h=h%12+(m[5].toLowerCase()==='p'?12:0);
+  const tz=m[6]?0:(m[7]==='-'?-1:1)*(+m[8]*60+ +m[9]),at=Date.parse(`${m[1]}T${two(h)}:${m[3]}:${m[4]||'00'}Z`)-tz*6e4;return Number.isFinite(at)?{at,tz}:null}
 const local=(at,tz)=>new Date(at+tz*6e4).toISOString();
 const STAGE={deep:'deep',core:'core',rem:'rem',asleep:'core',unspecified:'core',awake:'awake'},HOUR=36e5,BREAK=2*HOUR; // awake for 2 hours or more ends a sleep
 const slept=x=>x.deep+x.core+x.rem;
@@ -96,13 +99,15 @@ function total(parts){
   return h;
 }
 function sleeps(list){
-  const out=[],by=new Map();
-  for(const x of list){if(!x||typeof x!=='object')continue;
-    if(x.sleepStart){ // the app added the day up itself
-      const a=time(x.sleepStart),b=time(x.sleepEnd),h={deep:num(x.deep),core:num(x.core)+num(x.asleep),rem:num(x.rem),awake:num(x.awake)};
-      if(a&&b&&b.at>a.at&&Object.values(h).every(v=>v>=0&&v<=24))out.push({...h,from:a.at,to:b.at,tz:a.tz,end:b.tz});continue}
+  const out=[],by=new Map();out.unread=0;
+  for(const x of list){if(!x||typeof x!=='object'){out.unread++;continue}
+    if('sleepStart'in x||'totalSleep'in x||'inBedStart'in x){ // the app added the day up itself
+      const a=time(x.sleepStart||x.inBedStart),b=time(x.sleepEnd||x.inBedEnd),all=num(x.totalSleep),h={deep:num(x.deep),core:num(x.core)+num(x.asleep),rem:num(x.rem),awake:num(x.awake)};
+      if(all>0&&Math.abs(slept(h)-all)>.02)h.core=Math.max(0,all-h.deep-h.rem); // some versions also put the total in asleep
+      if(a&&b&&b.at>a.at&&Object.values(h).every(v=>v>=0&&v<=24))out.push({...h,from:a.at,to:b.at,tz:a.tz,end:b.tz});else out.unread++;continue}
     const a=time(x.startDate??x.start),b=time(x.endDate??x.end),stage=STAGE[String(x.value).toLowerCase()];
-    if(!stage||!a||!b||b.at<=a.at||b.at-a.at>24*HOUR)continue;
+    if(!a||!b||b.at-a.at>24*HOUR||!stage&&!/^in ?bed$/i.test(x.value)){out.unread++;continue}
+    if(!stage||b.at<=a.at)continue;
     const k=String(x.source??'');if(!by.has(k))by.set(k,[]);by.get(k).push({from:a.at,to:b.at,tz:a.tz,end:b.tz,stage,plain:/^(asleep|unspecified)$/i.test(x.value)})}
   for(const parts of by.values()){ // each device on its own, so a phone and a watch don't add up
     parts.sort((a,b)=>a.from-b.from);let now=[],to=0;const flush=()=>{
@@ -115,12 +120,12 @@ function sleeps(list){
 }
 // saved: the sleep rows there are. A row typed in some other way (without by:"watch") is never touched.
 function planSleep(list,saved){
-  const best={};
-  for(const s of sleeps(list)){
+  const best={},found=sleeps(list).filter(s=>slept(s)>0),unread=sleeps(list).unread;let naps=0;
+  for(const s of found){
     // The same night sent again keeps its date and zone, also when the phone has moved to another zone since.
     const was=saved.find(r=>r.by==='watch'&&r.from&&Date.parse(r.from)<s.to&&Date.parse(r.to)>s.from);if(was)s.tz=s.end=num(was.tz);
     const start=local(s.from,s.tz).slice(11,16),id=was?was.id:local(s.to,s.end).slice(0,10),h=+start.slice(0,2);
-    if(h>=11&&h<18||slept(s)<3&&h>=8&&h<20||slept(s)<=0)continue; // a nap
+    if(h>=11&&h<18||slept(s)<3&&h>=8&&h<20){naps++;continue} // naps don't count
     const o=best[id];if(!o||(s.staged?1:0)-(o.staged?1:0)>0||!!s.staged===!!o.staged&&slept(s)>slept(o))best[id]={...s,start}}
   const jobs=[];
   for(const[id,s]of Object.entries(best)){
@@ -128,8 +133,9 @@ function planSleep(list,saved){
     // An export can hold only part of a night, so a night never gets shorter.
     if(old&&(old.by!=='watch'||slept(data)<=slept({deep:num(old.deep),core:num(old.core),rem:num(old.rem)})+.001))continue;
     jobs.push(['sleep',id,data])}
-  return jobs;
+  const some=Object.keys(best).length,say=(jobs.length?`Saved ${pl(jobs.length,'night')}`:some?'Already up to date':naps?'No night':unread?`Couldn't read ${unread===1?'1 sleep entry':unread+' sleep entries'}`:'Only time in bed or awake, no sleep')+(naps?`, left out ${pl(naps,'nap')}`:'');
+  return{jobs,say,unread:found.length?0:unread};
 }
-const sleepIn=body=>{const m=body?.data?.metrics;return(Array.isArray(m)?m:[]).filter(x=>x?.name==='sleep_analysis'&&Array.isArray(x.data)).flatMap(x=>x.data).slice(0,20000)};
+const sleepIn=body=>{const m=body?.data?.metrics;return(Array.isArray(m)?m:[]).filter(x=>x?.name==='sleep_analysis'&&Array.isArray(x.data)).flatMap(x=>/^min/i.test(x.units)?x.data.map(d=>({...d,...Object.fromEntries(['totalSleep','asleep','core','deep','rem','awake'].filter(k=>d?.[k]!=null).map(k=>[k,num(d[k])/60]))})):x.data).slice(0,20000)};
 return{readStrong,planStrong,planSleep,sleepIn};
 })();

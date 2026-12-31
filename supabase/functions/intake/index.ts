@@ -47,15 +47,16 @@ Deno.serve(async (req) => {
       } };
     // deno-lint-ignore no-explicit-any
     const save = async (jobs: any[]) => { if (jobs.length) ok(await db.from("entries").upsert(jobs.map(([kind, id, data]) => ({ owner, kind, id, data })), { onConflict: "owner,kind,id" })); };
-    const seen = async (what: string) => ok(await db.from("device_keys").update({ [what]: new Date().toISOString() }).eq("hash", hash));
+    const seen = async (what: string, more = {}) => ok(await db.from("device_keys").update({ [what]: new Date().toISOString(), ...more }).eq("hash", hash));
 
     if (text.startsWith("{")) {
       let body; try { body = JSON.parse(text); } catch { return say(400, "That isn't complete JSON."); }
       const list = I.sleepIn(body);
-      if (!list.length) return say(200, "Connected. There was no sleep in this export.");
-      const jobs = I.planSleep(list, await rows("sleep"));
-      await save(jobs); await seen("sleep_at");
-      return say(200, jobs.length ? `Saved ${jobs.length} ${jobs.length === 1 ? "night" : "nights"}.` : "Already up to date.");
+      const plan = list.length ? I.planSleep(list, await rows("sleep")) : { jobs: [], say: "No sleep in this export" };
+      // The fields that came, with every digit as 0, so a new format can be told from the log.
+      if (plan.unread) console.warn("unread sleep", JSON.stringify(list[0], (k, v) => k === "source" ? undefined : typeof v === "string" ? v.replace(/\d/g, "0") : typeof v === "number" ? 0 : v)?.slice(0, 900));
+      await save(plan.jobs); await seen("sleep_at", { sleep_say: plan.say });
+      return say(200, plan.say + ".");
     }
     const f = I.readStrong(text);
     if (!f) return say(400, /^https?:\/\/link\.strong\.app\/\S+$/.test(text) ? "Strong only sent a link, not the workout. Use Export Workouts instead." : "That isn't a Strong workout. Nothing was changed.");

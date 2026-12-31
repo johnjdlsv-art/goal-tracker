@@ -600,11 +600,11 @@ const setup=k=>'com.HealthExport://automation?'+Object.entries({url:INTAKE,name:
 let linkT=0;
 async function linked(){
   const t=++linkT,b=$('ph-body');let row;
-  try{row=answer(await keys().select('hash,sleep_at,strong_at').maybeSingle())}catch{if(t===linkT)b.innerHTML="<p>This can't be reached right now. Try again in a moment.</p>";return}
+  try{row=answer(await keys().select('hash,sleep_at,strong_at,sleep_say').maybeSingle())}catch{if(t===linkT)b.innerHTML="<p>This can't be reached right now. Try again in a moment.</p>";return}
   let k=held();if(k&&(!row||await sha(k)!==row.hash)){hold('');k=''}
   if(t!==linkT)return;
-  const at=(n,v)=>`<p>${n}: ${v?'last arrived '+new Date(v).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'nothing yet'}</p>`;
-  b.innerHTML=(row?`<div class="dim">${at('Sleep',row.sleep_at)}${at('Strong',row.strong_at)}</div>`:'<p>Make a key on your iPhone, so only your phone can send to this page.</p>')
+  const at=(n,v,say)=>`<p>${n}: ${v?'last arrived '+new Date(v).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'nothing yet'}${say?'. '+esc(say):''}</p>`;
+  b.innerHTML=(row?`<div class="dim">${at('Sleep',row.sleep_at,row.sleep_say)}${at('Strong',row.strong_at)}</div>`:'<p>Make a key on your iPhone, so only your phone can send to this page.</p>')
     +(k?`<h3>Sleep</h3><a class="btn" id="ph-open" href="${esc(setup(k))}">Set up Health Auto Export</a><h3>Strong</h3><p class="dim">Paste these into your shortcut</p><div class="two"><button type="button" data-copy="address">Copy address</button><button type="button" data-copy="key">Copy key</button></div>`
       :row?'<p class="dim">The key was only shown once. A new one replaces it, so both apps need setting up again.</p>':'')
     +`<div class="end">${row?'<button type="button" class="plain" id="ph-off">Turn off</button>':''}${k?'':`<button type="button" class="${row?'plain':'main'}" id="ph-make">Make a ${row?'new ':''}key</button>`}<button type="button" class="${k?'main':''}" id="ph-done">${k?'Done':'Close'}</button></div>`;
