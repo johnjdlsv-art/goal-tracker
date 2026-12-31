@@ -223,7 +223,7 @@ const dayStreak=g=>{const n=runs(g).now;return streakBar(`${CHECKS[g.mode].name(
 function food(g){
   const x=list('food').find(x=>x.id===view);
   return`<div class="food">${FOOD.map(([k,n])=>{const v=num(x?.[k]),t=num(g.macros?.[k])||1;
-    return`<div><div class="hd"><span>${n}</span><span>${Math.round(v).toLocaleString('en-US')} / ${t.toLocaleString('en-US')}</span></div><div class="fill" role="progressbar" aria-label="${n}" aria-valuemin="0" aria-valuemax="${t}" aria-valuenow="${Math.round(v)}"><i style="width:${Math.min(100,v/t*100)}%"></i></div></div>`}).join('')}</div>${btn('target',g.id,'Targets','','Change food targets')}`;
+    return`<div><div class="hd"><span>${n}</span><span>${Math.round(v).toLocaleString('en-US')} / ${t.toLocaleString('en-US')}</span></div><div class="fill" role="progressbar" aria-label="${n}" aria-valuemin="0" aria-valuemax="${t}" aria-valuenow="${Math.round(v)}"><i style="width:${Math.min(100,v/t*100)}%"></i></div></div>`}).join('')}</div>`;
 }
 const part=x=>`<div class="part"><div class="fill" role="progressbar" aria-label="${esc(x.title)}" aria-valuemin="0" aria-valuemax="${x.need}" aria-valuenow="${x.got}"><i style="width:${x.share*100}%"></i></div><span class="dim">${x.got}/${x.need}</span></div>`;
 function subgoals(g,mine){
@@ -254,9 +254,9 @@ function goalCard(g,b,ev){
   if(g.mode==='pieces')c=subgoals(g,own.filter(e=>e.kind!=='bonus'));
   if(g.mode==='streak'){const l=lifts(g);c=weekStreak(g,b)+(l?`<ul>${tasks(g).map(t=>`<li>${check(`data-do="flip" data-goal="${esc(g.id)}" data-task="${esc(t.id)}" data-k="f${esc(g.id+t.id)}"`,list('ticks').some(x=>x.goal===g.id&&x.task===t.id&&x.date===view),`${g.plan&&planned(g)?planned(g)+' workout':t.name} done ${view===today?'today':fmt(view)}`)}</li>`).join('')}</ul>`+routine(g)+l:adders(g))}
   if(g.mode==='weight')c=dayStreak(g)+`<div class="cols"><div>${food(g)}</div>${trend('kg','Weight',pts('weight',q=>num(q.kg)),'kg')}</div>`;
-  if(g.mode==='sleep')c=dayStreak(g)+subsOf(g).map(x=>`<p>Subgoal: ${esc(x.title)}</p>`).join('')+`<div class="cols">${trend('zz','Hours asleep',pts('sleep',asleep),'h a night')}${stages()}</div>${btn('target',g.id,'Targets','','Change sleep targets')}`;
+  if(g.mode==='sleep')c=dayStreak(g)+subsOf(g).map(x=>`<p>Subgoal: ${esc(x.title)}</p>`).join('')+`<div class="cols">${trend('zz','Hours asleep',pts('sleep',asleep),'h a night')}${stages()}</div>`;
   const wide=g.mode==='pieces'||g.mode==='weight'||g.mode==='sleep'||c.includes('class="lifts"');
-  return`<section class="${wide?'wide':''}" data-goal="${esc(g.id)}"><div class="hd"><h2>${esc(g.name)}</h2><span class="dim">Level ${x.l}, ${x.xp}/${x.need} XP</span></div><div class="xp" role="progressbar" aria-label="${esc(g.name)} XP" aria-valuemin="0" aria-valuemax="${x.need}" aria-valuenow="${x.xp}"><i style="width:${x.xp/x.need*100}%"></i></div>${c}</section>`;
+  return`<section class="${wide?'wide':''}" data-goal="${esc(g.id)}"><div class="hd"><h2>${esc(g.name)}</h2><span class="dim">Level ${x.l}, ${x.xp}/${x.need} XP ${btn('goal',g.id,'Edit','plain ed','Edit '+g.name)}</span></div><div class="xp" role="progressbar" aria-label="${esc(g.name)} XP" aria-valuemin="0" aria-valuemax="${x.need}" aria-valuenow="${x.xp}"><i style="width:${x.xp/x.need*100}%"></i></div>${c}</section>`;
 }
 function heat(b,ev){
   const by={},W=num(b.weeks),cells=['<span></span>'];let mo='';for(const e of ev)(by[e.date]??=[]).push(e);
@@ -387,20 +387,22 @@ document.addEventListener('click',e=>{
     save('miles/'+id,r=>r.update({pieces})).then(ok=>{if(!ok||!pieces[i].done)return;
       const all=pieces.every(p=>p.done);say(all?`Subgoal complete, plus ${PIECE+num(x.pts)} points`:`Piece finished, plus ${PIECE} points`,()=>save('miles/'+id,r=>r.update({pieces:was})))});
   }else if(a==='day'){view=id;draw()}
-  else{const k={edit:'short','sub-edit':'miles',target:'goals'}[a],x=k&&find(k,id);if(x)openEdit({...x,k})}
+  else{const k={edit:'short','sub-edit':'miles',goal:'goals'}[a],x=k&&find(k,id);if(x)openEdit({...x,k})}
 });
 const E={title:'e-title',pts:'e-pts',target:'e-target',bed:'e-bed',kcal:'e-kcal',protein:'e-protein',carbs:'e-carbs',fat:'e-fat',due:'e-due',goal:'e-goal',list:'e-list'};
-function openEdit(x){const m=x.k==='miles'?find('goals',x.goal)?.mode:x.k==='goals'?'t-'+x.mode:x.k;if(x.pieces&&x.list==null)x.list=x.pieces.map(p=>p.t).join('\n');if(x.macros)x={...x,...x.macros};
-  editing={id:x.id,k:x.k,mode:x.mode};$('h-ed').textContent=x.k==='miles'?'Edit subgoal':m==='t-sleep'?'Sleep targets':m==='t-weight'?'Daily food targets':'Edit goal';
+function openEdit(x){const m=x.k==='miles'?find('goals',x.goal)?.mode:x.k==='goals'?'t-'+x.mode:x.k;if(x.pieces&&x.list==null)x.list=x.pieces.map(p=>p.t).join('\n');if(x.macros)x={...x,...x.macros};if(x.k==='goals')x={...x,title:x.name};
+  editing={id:x.id,k:x.k,mode:x.mode};$('h-ed').textContent=x.k==='miles'?'Edit subgoal':'Edit goal';
   for(const l of $('e-form').querySelectorAll('[data-for]'))l.hidden=!l.dataset.for.split(' ').includes(m);
   $('e-goal').dataset.want=x.goal||'';for(const[f,i]of Object.entries(E))$(i).value=x[f]??'';if($('e-goal').selectedIndex<0)$('e-goal').value='';$('ed').showModal()}
 $('e-del').onclick=()=>{const x=editing&&find('short',editing.id);$('ed').close();if(x)save('short/'+x.id,r=>r.delete()).then(ok=>ok&&say('Deleted',()=>save('short/'+x.id,r=>r.set(strip(x)))))};
 $('e-no').onclick=()=>$('ed').close();$('ed').onclose=()=>editing=null;
 $('e-form').onsubmit=async e=>{e.preventDefault();if(!editing)return;const{id,k}=editing,title=$('e-title').value.trim(),due=$('e-due').value||null;let o;
+  if(!title)return $('e-title').focus();
   if(k==='goals'){
-    if(editing.mode==='sleep'){const t=+$('e-target').value;if(!(t>0))return $('e-target').focus();if(!$('e-bed').value)return $('e-bed').focus();o={target:t,bed:$('e-bed').value}}
-    else{const macros={};for(const[f]of FOOD){const v=+$('e-'+f).value;if(!(v>0))return $('e-'+f).focus();macros[f]=v}o={macros}}}
-  else{if(!title)return $('e-title').focus();
+    if(editing.mode==='sleep'){const t=+$('e-target').value;if(!(t>0))return $('e-target').focus();if(!$('e-bed').value)return $('e-bed').focus();o={name:title,target:t,bed:$('e-bed').value}}
+    else if(editing.mode!=='weight')o={name:title};
+    else{const macros={};for(const[f]of FOOD){const v=+$('e-'+f).value;if(!(v>0))return $('e-'+f).focus();macros[f]=v}o={name:title,macros}}}
+  else{
     if(k==='miles'){const old=find('miles',id),m=find('goals',old?.goal)?.mode;if(!due)return $('e-due').focus();o={title,due};
       if(m==='pieces'){const had=[...(old.pieces||[])];o.pieces=$('e-list').value.split('\n').map(s=>s.trim()).filter(Boolean).slice(0,40).map(t=>{const i=had.findIndex(p=>p.t===t);return i<0?{t,done:null}:had.splice(i,1)[0]})}}
     else o={title,pts:+$('e-pts').value,due,goal:$('e-goal').value||null}}

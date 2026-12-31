@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="Goals">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital@0;1&display=swap">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
 <main>
@@ -47,7 +47,7 @@
 <div id="moment" role="status" hidden></div>
 <div id="toast" role="status" hidden><span></span><button id="undo">Undo</button></div>
 <dialog id="ed" aria-labelledby="h-ed"><h2 id="h-ed">Edit goal</h2><form id="e-form">
-<label class="f" data-for="short pieces">Name <input id="e-title" maxlength="200"></label>
+<label class="f" data-for="short pieces t-pieces t-streak t-weight t-sleep">Name <input id="e-title" maxlength="200"></label>
 <label class="f" data-for="short">Size <select id="e-pts"><option value="1">Small, 1 point</option><option value="3">Medium, 3 points</option><option value="5">Hard, 5 points</option></select></label>
 <label class="f" data-for="pieces">Pieces, one per line <textarea id="e-list" rows="7"></textarea></label>
 <label class="f" data-for="t-sleep">Hours asleep <input type="number" id="e-target" min="1" max="14" step="0.25"></label>
@@ -60,6 +60,6 @@
 <label class="f" data-for="short">Part of <select id="e-goal"></select></label>
 <div class="end"><button type="button" class="plain" id="e-del" data-for="short">Delete</button><button type="button" id="e-no">Cancel</button><button class="main">Save</button></div></form></dialog>
 <script src="supabase.js"></script>
-<script src="app.js"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>
