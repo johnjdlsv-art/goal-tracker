@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="Goals">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital@0;1&display=swap">
-<link rel="stylesheet" href="style.css?v=2">
+<link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
 <main>
@@ -35,7 +35,6 @@
 <fieldset id="q-size" aria-label="Size"><label><input type="radio" name="q" id="q-1" value="1" checked><span>Small</span></label><label><input type="radio" name="q" id="q-3" value="3"><span>Medium</span></label><label><input type="radio" name="q" id="q-5" value="5"><span>Hard</span></label></fieldset>
 <label class="f">Due <select id="q-due"><option value="">Any time</option><option value="0">Today</option><option value="1">Tomorrow</option><option value="w">This Sunday</option><option value="pick">Pick a date</option></select></label>
 <label class="f" id="q-pick" hidden>Date <input type="date" id="q-date"></label>
-<label class="f">Part of <select id="q-goal"><option value="">No goal</option></select></label>
 </div></form>
 <details id="short-done" hidden><summary class="dim"></summary><ul></ul></details></section>
 <section id="heat"></section>
@@ -57,9 +56,8 @@
 <label class="f" data-for="t-weight">Carbs, g <input type="number" id="e-carbs" min="1" step="1"></label>
 <label class="f" data-for="t-weight">Fat, g <input type="number" id="e-fat" min="1" step="1"></label>
 <label class="f" data-for="short pieces">Due <input type="date" id="e-due"></label>
-<label class="f" data-for="short">Part of <select id="e-goal"></select></label>
 <div class="end"><button type="button" class="plain" id="e-del" data-for="short">Delete</button><button type="button" id="e-no">Cancel</button><button class="main">Save</button></div></form></dialog>
 <script src="supabase.js"></script>
-<script src="app.js?v=2"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>

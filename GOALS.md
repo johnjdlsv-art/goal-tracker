@@ -34,6 +34,12 @@ Each card is one goal with its own sessions and subgoals. Adding or changing one
 | `subgoals` | For `pieces` goals. Each needs an `id` that no other goal uses, a `title` and a `due` date |
 | `order` | Optional. The goal's place on the page. New goals go last |
 
+## Quarters and short-term goals
+
+- The page follows calendar quarters: Q1 is January to March, Q2 is April to June, and so on. It moves to the next quarter by itself. Subgoals are listed under the quarter of their `due` date, so planning ahead only takes a later date.
+- Streaks, levels and points carry over from one quarter to the next.
+- Short-term goals are separate one-off goals. They never belong to a main goal: steps of a main goal are its subgoals.
+
 ## Rules for Claude
 
 Save a card with the Supabase connector, on the `goal-tracker` project:

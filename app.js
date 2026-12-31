@@ -1,6 +1,6 @@
 {
 /* Data, all in the Supabase table "entries": one row each, <kind>/<id>. Dates are local "YYYY-MM-DD" strings.
-   settings/block  the block's start date and weeks; settings/demo is the kept demo copy, never read as real entries
+   settings/block  start: the day tracking began, first: the first day of the first quarter, weeks: length of the demo; settings/demo is the kept demo copy, never read as real entries
    goals/<id>      name, order, tasks [{id,name,pts,per week,hidden,daily: at most once a day}] and a mode:
                    "pieces"  sessions earn XP, finished pieces move the subgoal's bar
                    "weight"  daily food targets (macros) earn XP, and weight is drawn as a trend
@@ -19,7 +19,7 @@
    weight/<date>   kg (AI glasses)
    sleep/<date>    hours of deep, core, rem and awake, and start, the time asleep as "HH:MM" (Apple Watch);
                    the date is the morning you woke up
-   short/<id>      short-term goals
+   short/<id>      short-term goals, which belong to no other goal
    Points are never stored: events() works them out from the above. */
 const $=i=>document.getElementById(i);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
@@ -70,7 +70,11 @@ const clock=n=>{n=Math.round(n)%1440;const h=Math.floor(n/60);return(h%12||12)+'
 const onTime=(g,x)=>{const s=mins(x.start);return s!=null&&s<=mins(g.bed)};
 // XP to finish level 1 is 25, and each level after that takes 10 more.
 const level=xp=>{let l=1,need=25;while(xp>=need){xp-=need;l++;need+=10}return{l,xp,need}};
-const weekNo=(b,m)=>Math.floor(gap(b.start,m)/7)+1;
+// Calendar quarters, worked out from the date, so the page moves on to the next one by itself.
+// Weeks run Monday to Sunday; the first and last week of a quarter can reach into the one beside it.
+const quarter=d=>{const[y,m]=d.split('-').map(Number),n=Math.ceil(m/3),first=(y,m)=>y+'-'+String(m).padStart(2,'0')+'-01',start=first(y,n*3-2),end=plus(n<4?first(y,n*3+1):first(y+1,1),-1),from=monday(start);
+  return{y,name:'Q'+n,start,end,from,weeks:Math.floor(gap(from,end)/7)+1}};
+const thisQuarter=()=>{const b=block();return quarter(b.first>today?b.first:today)}; // b.first: the day the first quarter starts
 const order=(a,b)=>a.date<b.date?-1:a.date>b.date?1:0;
 const mean=v=>v.length?sum(v)/v.length:null;
 // Points from sessions, logs, pieces and short-term goals, oldest first. Every logged session earns its points.
@@ -87,7 +91,7 @@ function earned(){
       if(onTime(g,x)&&!ticked(g,x.id))out.push({date:x.id,goal:g.id,pts:1,label:'Asleep on time',kind:'task'})}
     if(g.mode==='weight')for(const x of list('food'))if(!ticked(g,x.id))for(const[k,n]of FOOD)if(num(g.macros?.[k])>0&&num(x[k])>=num(g.macros[k]))out.push({date:x.id,goal:g.id,pts:1,label:n.replace(' (g)','')+' target',kind:'task'});
     if(g.mode==='pieces')for(const x of subsOf(g))for(const p of x.pieces||[])if(p.done)out.push({date:p.done,goal:g.id,pts:PIECE,label:p.t,kind:'piece'})}
-  for(const x of list('short'))if(x.done)out.push({date:x.done,goal:x.goal,pts:num(x.pts),label:x.title,kind:'short'});
+  for(const x of list('short'))if(x.done)out.push({date:x.done,goal:null,pts:num(x.pts),label:x.title,kind:'short'});
   return out.sort(order);
 }
 // Each subgoal with how far it is (share, 0 to 1) and the day it was completed. Nothing here is stored.
@@ -99,7 +103,7 @@ function fill(g){
 // Weeks in a row with every session done. This week only counts once it is finished, and never breaks the streak early.
 function streak(g,b){
   const ts=tasks(g),now=monday(today),out=[];let run=0;
-  for(let i=0;i<num(b.weeks);i++){const m=plus(b.start,i*7);if(m>now)break;
+  for(let m=monday(b.start);m<=now;m=plus(m,7)){
     const by=ts.map(t=>logged(g,t).filter(x=>inWeek(x.date,m)).map(x=>x.date).sort());
     const n=sum(ts.map((t,j)=>Math.min(by[j].length,num(t.per)))),of=sum(ts.map(t=>num(t.per))),done=of>0&&n===of;
     run=done?run+1:m<now?0:run;
@@ -136,11 +140,10 @@ function say(t,undo){$('toast').firstElementChild.textContent=t;undoFn=undo||nul
 const put=(el,h)=>{if(el._h===h)return;const a=document.activeElement,f=el.contains(a)?(a.closest('summary')?a.parentElement:a).dataset.k:null,typed=[...el.querySelectorAll('input')].filter(i=>i.value!==i.defaultValue).map(i=>[i.dataset.k,i.value]);
   const was=Object.fromEntries([...el.querySelectorAll('details')].map(d=>[d.dataset.k,d.open]));el.innerHTML=h;el._h=h;for(const d of el.querySelectorAll('details'))d.open=was[d.dataset.k]??d.open;const by=k=>[...el.querySelectorAll('[data-k]')].find(x=>x.dataset.k===k);
   for(const[k,v]of typed){const i=by(k);if(i)i.value=v}const b=f&&by(f);if(b)(b.querySelector(':scope>summary')||b).focus()};
-const goalName=id=>list('goals').find(g=>g.id===id)?.name;
 const btn=(a,id,label,cls,aria)=>`<button class="${cls||'plain'}" data-do="${a}" data-id="${esc(id)}" data-k="${a}${esc(id)}"${aria?` aria-label="${esc(aria)}"`:''}>${label}</button>`;
 const dueText=d=>{const n=gap(today,d);return n<0?'Due '+fmt(d)+', '+pl(-n,'day')+' late':n===0?'Due today':n===1?'Due tomorrow':'Due '+fmt(d,n<7?{weekday:'long'}:undefined)};
 const check=(attrs,on,text,small='')=>`<button class="do" ${attrs} aria-pressed="${!!on}"><i></i><span>${esc(text)}${small?`<small>${esc(small)}</small>`:''}</span></button>`;
-const item=x=>`<li class="row ${x.done?'did':''}">${check(`data-do="short" data-id="${esc(x.id)}" data-k="s${esc(x.id)}"`,x.done,x.title,[!x.done&&x.due?dueText(x.due):'',goalName(x.goal)].filter(Boolean).join(', '))}${btn('edit',x.id,'Edit','','Edit '+x.title)}</li>`;
+const item=x=>`<li class="row ${x.done?'did':''}">${check(`data-do="short" data-id="${esc(x.id)}" data-k="s${esc(x.id)}"`,x.done,x.title,!x.done&&x.due?dueText(x.due):'')}${btn('edit',x.id,'Edit','','Edit '+x.title)}</li>`;
 /* ---- charts: the black line is always a moving average, the grey line is each day ---- */
 // charts[id] holds what the cursor needs: n stops, where each one sits (x, 0 to 1) and what it says.
 const charts={};
@@ -239,7 +242,8 @@ function subgoals(g,mine){
   const rest=subs.filter(x=>x!==cur),need=sum(subs.map(x=>x.need)),got=sum(subs.map(x=>x.got));let at=0;
   // One bar for the whole goal: finished pieces of every subgoal add up, with a gap where a subgoal ends.
   if(need)all=`<div class="hd"><span>Progress</span><span>${got} of ${need} pieces</span></div><div class="fill all" role="progressbar" aria-label="Progress across all subgoals" aria-valuemin="0" aria-valuemax="${need}" aria-valuenow="${got}"><i style="width:${got/need*100}%"></i>${subs.slice(0,-1).map(x=>`<u style="left:${(at+=x.need)/need*100}%"></u>`).join('')}</div>`;
-  return all+`<div class="cols"><div>${adders(g)}</div><div>${head}</div></div>`+(rest.length?`<details open data-k="m${esc(g.id)}"><summary class="dim">${pl(rest.length,cur?'other subgoal':'subgoal')}</summary><ul class="cols subs">${rest.map(x=>`<li class="row"><p>${esc(x.title)}<small>${x.done?'Done '+fmt(x.done):'Due '+fmt(x.due)}</small></p>${x.done?btn('reopen',x.id,'Undo','','Undo the last piece of '+x.title):btn('sub-edit',x.id,'Edit','','Edit '+x.title)}${part(x)}</li>`).join('')}</ul></details>`:'');
+  return all+`<div class="cols"><div>${adders(g)}</div><div>${head}</div></div>`+[...new Set(rest.map(x=>quarter(x.due||today).start))].sort().map(k=>{const u=quarter(k),xs=rest.filter(x=>quarter(x.due||today).start===k),now=thisQuarter();
+    return`<details ${k<=now.start?'open':''} data-k="m${esc(g.id+k)}"><summary class="dim">${u.name}${u.y===now.y?'':' '+u.y}: ${pl(xs.length,cur&&quarter(cur.due||today).start===k?'other subgoal':'subgoal')}</summary><ul class="cols subs">${xs.map(x=>`<li class="row"><p>${esc(x.title)}<small>${x.done?'Done '+fmt(x.done):'Due '+fmt(x.due)}</small></p>${x.done?btn('reopen',x.id,'Undo','','Undo the last piece of '+x.title):btn('sub-edit',x.id,'Edit','','Edit '+x.title)}${part(x)}</li>`).join('')}</ul></details>`}).join('');
 }
 // The workout planned for the day on view, with each exercise's latest weight and reps from Strong.
 const planned=g=>g.plan?.days?.[day(view).getDay()]||'';
@@ -258,14 +262,15 @@ function goalCard(g,b,ev){
   const wide=g.mode==='pieces'||g.mode==='weight'||g.mode==='sleep'||c.includes('class="lifts"');
   return`<section class="${wide?'wide':''}" data-goal="${esc(g.id)}"><div class="hd"><h2>${esc(g.name)}</h2><span class="dim">Level ${x.l}, ${x.xp}/${x.need} XP ${btn('goal',g.id,'Edit','plain ed','Edit '+g.name)}</span></div><div class="xp" role="progressbar" aria-label="${esc(g.name)} XP" aria-valuemin="0" aria-valuemax="${x.need}" aria-valuenow="${x.xp}"><i style="width:${x.xp/x.need*100}%"></i></div>${c}</section>`;
 }
-function heat(b,ev){
-  const by={},W=num(b.weeks),cells=['<span></span>'];let mo='';for(const e of ev)(by[e.date]??=[]).push(e);
-  for(let w=0;w<W;w++){const m=fmt(plus(b.start,w*7),{month:'short'});cells.push(`<span>${m!==mo&&!(w===0&&fmt(plus(b.start,7),{month:'short'})!==m)?m:''}</span>`);mo=m}
-  for(let r=0;r<7;r++){cells.push(`<span>${r%2?'':fmt(plus(b.start,r),{weekday:'short'})}</span>`);
-    for(let w=0;w<W;w++){const d=plus(b.start,w*7+r),p=sum((by[d]||[]).map(e=>e.pts)),t=fmt(d,{weekday:'long',month:'short',day:'numeric'})+': '+pl(p);
+function heat(q,ev){
+  const by={},W=q.weeks,cells=['<span></span>'];let mo='';for(const e of ev)(by[e.date]??=[]).push(e);
+  for(let w=0;w<W;w++){const m=fmt(plus(q.from,w*7),{month:'short'});cells.push(`<span>${m!==mo&&!(w===0&&fmt(plus(q.from,7),{month:'short'})!==m)?m:''}</span>`);mo=m}
+  for(let r=0;r<7;r++){cells.push(`<span>${r%2?'':fmt(plus(q.from,r),{weekday:'short'})}</span>`);
+    for(let w=0;w<W;w++){const d=plus(q.from,w*7+r);if(d>q.end){cells.push('<span></span>');continue}
+      const p=sum((by[d]||[]).map(e=>e.pts)),t=fmt(d,{weekday:'long',month:'short',day:'numeric'})+': '+pl(p);
       cells.push(`<button data-do="day" data-id="${d}" data-k="d${d}" class="${d===view?'now':''}" title="${t}" aria-label="${t}" ${d>today?'disabled':''} style="${p?`background:var(--${p<6?'g1':p<12?'g2':p<20?'g3':'ink'})`:''}"></button>`)}}
   const a=by[view]||[],n=sum(a.map(e=>e.pts));
-  return`<div class="hd"><h2>Points</h2><span class="dim">${n} ${view===today?'today':fmt(view)}</span></div><div class="heat" style="--w:${W}">${cells.join('')}</div>
+  return`<div class="hd"><h2>${q.name} points</h2><span class="dim">${n} ${view===today?'today':fmt(view)}</span></div><div class="heat" style="--w:${W}">${cells.join('')}</div>
 ${a.length?`<details data-k="pts"><summary class="dim">What earned them</summary><ul>${a.map(e=>`<li class="hd dim"><span>${esc(e.label)}</span><span>+${e.pts}</span></li>`).join('')}</ul></details>`:''}`;
 }
 // The quick log: today's sessions and checks only, as rows large enough to tap on a phone.
@@ -279,36 +284,32 @@ function quick(){
     return r.length?`<section><h2 class="dim">${esc(g.name)}</h2><ul>${r.join('')}</ul></section>`:''}).join('');
 }
 $('log').onclick=()=>{logging=!logging;view=today;try{localStorage.setItem('quicklog',logging?'1':'0')}catch{}draw();scrollTo(0,0)};
-function options(){
-  const o='<option value="">No goal</option>'+goals().map(g=>`<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('');
-  for(const id of['q-goal','e-goal']){const e=$(id),v=e.value||e.dataset.want||'';if(e._h!==o&&document.activeElement!==e){e.innerHTML=o;e._h=o;e.value=v;if(e.selectedIndex<0)e.value=''}}
-}
 function draw(){
   const b=block(),s=src(),ready=b&&KINDS.every(k=>s[k]);
   $('test').hidden=!test;$('try').hidden=!!test||!ready;$('log').hidden=!ready;$('log').textContent=logging?'Full page':'Quick log';$('log').setAttribute('aria-pressed',logging);document.body.classList.toggle('log',!!ready&&logging);$('quick').hidden=!ready||!logging;
   const open=list('short').filter(x=>!x.done).sort(byDue),done=list('short').filter(x=>x.done).sort((p,q)=>p.done<q.done?1:p.done>q.done?-1:num(q.at)-num(p.at));
   put($('short'),open.map(item).join(''));
   $('short-done').hidden=!done.length;$('short-done').firstElementChild.textContent=`Done (${done.length})`;put($('short-done').lastElementChild,done.map(item).join(''));
-  options();
   if(!ready){$('head').textContent=s.settings&&s.goals&&!b?'no goals set up yet':'loading your goals';return}
   $('h-day').parentElement.hidden=view===today; // only another day needs a heading
   $('h-day').textContent=`Editing ${fmt(view,{weekday:'long',month:'long',day:'numeric'})}`;
-  const ev=events(),W=num(b.weeks),m=monday(today),n=weekNo(b,m),pts=a=>sum(a.map(e=>e.pts)).toLocaleString('en-US');
-  $('head').textContent=`It's ${fmt(today,{weekday:'long',month:'long',day:'numeric'})}. ${n>W?'This block is finished, time to reassess.':n>0?`Week ${n} of ${W}.`:''}`;
+  const ev=events(),q=thisQuarter(),m=monday(today),n=gap(q.from,m)/7+1,left=gap(today,q.end),pts=a=>sum(a.map(e=>e.pts)).toLocaleString('en-US');
+  $('head').textContent=`It's ${fmt(today,{weekday:'long',month:'long',day:'numeric'})}. ${today<q.start?`${q.name} starts ${fmt(q.start,gap(today,q.start)<7?{weekday:'long'}:undefined)}.`:`${q.name}, week ${n} of ${q.weeks}.${left<14?` Time to plan ${quarter(plus(q.end,1)).name}.`:''}`}`;
   $('sum').textContent=`${pts(ev.filter(e=>inWeek(e.date,m)))} points this week, ${pts(ev)} in total`;
   if(logging)put($('quick'),quick());
-  put($('heat'),heat(b,ev));
+  put($('heat'),heat(q,ev));
   put($('board'),goals().map(g=>goalCard(g,b,ev)).join(''));
   tick();
   if(test){tell();keepDemo()}
   moments(ev);
 }
-// Time left until midnight after the block's last day. The demo counts from its own date at the real time of day.
+// Time left until midnight after the quarter's last day. The demo counts from its own date at the real time of day.
 function tick(){
-  const b=block();if(!b){$('clock').hidden=true;return}
-  const t=new Date(),n=gap(today,plus(b.start,num(b.weeks)*7))-1,s=n<0?0:86399-(t.getHours()*3600+t.getMinutes()*60+t.getSeconds()),two=x=>String(Math.floor(x)).padStart(2,'0');
-  const parts=[[String(Math.max(0,n)),n===1?'day':'days'],[two(s/3600),'hr'],[two(s/60%60),'min'],[two(s%60),'sec']];
-  $('clock').hidden=false;put($('clock'),parts.map(([v,u])=>`<span><b>${v}</b> ${u}</span>`).join('')+`<span class="dim end">${n<0?'This trimester is over':'Left in this trimester, ends '+fmt(plus(b.start,num(b.weeks)*7-1))}</span>`);
+  if(!block()){$('clock').hidden=true;return}
+  const q=thisQuarter();
+  const t=new Date(),n=gap(today,q.end),s=86399-(t.getHours()*3600+t.getMinutes()*60+t.getSeconds()),two=x=>String(Math.floor(x)).padStart(2,'0');
+  const parts=[[String(n),n===1?'day':'days'],[two(s/3600),'hr'],[two(s/60%60),'min'],[two(s%60),'sec']];
+  $('clock').hidden=false;put($('clock'),parts.map(([v,u])=>`<span><b>${v}</b> ${u}</span>`).join('')+`<span class="dim end">Until ${q.name} ends, ${fmt(q.end)}</span>`);
 }
 /* ---- a level-up or a new best turns the whole screen over for a moment ---- */
 // seen holds each goal's level and record at the last draw of the same data, so only a change made while watching counts.
@@ -389,11 +390,11 @@ document.addEventListener('click',e=>{
   }else if(a==='day'){view=id;draw()}
   else{const k={edit:'short','sub-edit':'miles',goal:'goals'}[a],x=k&&find(k,id);if(x)openEdit({...x,k})}
 });
-const E={title:'e-title',pts:'e-pts',target:'e-target',bed:'e-bed',kcal:'e-kcal',protein:'e-protein',carbs:'e-carbs',fat:'e-fat',due:'e-due',goal:'e-goal',list:'e-list'};
+const E={title:'e-title',pts:'e-pts',target:'e-target',bed:'e-bed',kcal:'e-kcal',protein:'e-protein',carbs:'e-carbs',fat:'e-fat',due:'e-due',list:'e-list'};
 function openEdit(x){const m=x.k==='miles'?find('goals',x.goal)?.mode:x.k==='goals'?'t-'+x.mode:x.k;if(x.pieces&&x.list==null)x.list=x.pieces.map(p=>p.t).join('\n');if(x.macros)x={...x,...x.macros};if(x.k==='goals')x={...x,title:x.name};
   editing={id:x.id,k:x.k,mode:x.mode};$('h-ed').textContent=x.k==='miles'?'Edit subgoal':'Edit goal';
   for(const l of $('e-form').querySelectorAll('[data-for]'))l.hidden=!l.dataset.for.split(' ').includes(m);
-  $('e-goal').dataset.want=x.goal||'';for(const[f,i]of Object.entries(E))$(i).value=x[f]??'';if($('e-goal').selectedIndex<0)$('e-goal').value='';$('ed').showModal()}
+  for(const[f,i]of Object.entries(E))$(i).value=x[f]??'';$('ed').showModal()}
 $('e-del').onclick=()=>{const x=editing&&find('short',editing.id);$('ed').close();if(x)save('short/'+x.id,r=>r.delete()).then(ok=>ok&&say('Deleted',()=>save('short/'+x.id,r=>r.set(strip(x)))))};
 $('e-no').onclick=()=>$('ed').close();$('ed').onclose=()=>editing=null;
 $('e-form').onsubmit=async e=>{e.preventDefault();if(!editing)return;const{id,k}=editing,title=$('e-title').value.trim(),due=$('e-due').value||null;let o;
@@ -405,9 +406,9 @@ $('e-form').onsubmit=async e=>{e.preventDefault();if(!editing)return;const{id,k}
   else{
     if(k==='miles'){const old=find('miles',id),m=find('goals',old?.goal)?.mode;if(!due)return $('e-due').focus();o={title,due};
       if(m==='pieces'){const had=[...(old.pieces||[])];o.pieces=$('e-list').value.split('\n').map(s=>s.trim()).filter(Boolean).slice(0,40).map(t=>{const i=had.findIndex(p=>p.t===t);return i<0?{t,done:null}:had.splice(i,1)[0]})}}
-    else o={title,pts:+$('e-pts').value,due,goal:$('e-goal').value||null}}
+    else o={title,pts:+$('e-pts').value,due}}
   if(await save(k+'/'+id,r=>r.update(o)))$('ed').close()};
-// Size, due date and goal only show while a goal is being added.
+// Size and due date only show while a goal is being added.
 const opts=()=>$('q-opts').hidden=!($('q-title').value||$('q-form').contains(document.activeElement));
 $('q-title').addEventListener('input',opts);$('q-form').addEventListener('focusin',opts);document.addEventListener('click',e=>{if(!$('q-title').value&&!$('q-form').contains(e.target)){$('q-title').blur();$('q-opts').hidden=true}});
 const pick=()=>$('q-pick').hidden=$('q-due').value!=='pick';
@@ -416,10 +417,10 @@ $('q-form').onsubmit=async e=>{e.preventDefault();
   const title=$('q-title').value.trim();if(!title){$('q-title').focus();return}
   if(!src().short||(!db&&!test)){say('Your goals are still loading. Try again in a moment.');return}
   const v=$('q-due').value,due=v===''?null:v==='pick'?$('q-date').value||null:v==='w'?plus(monday(today),6):plus(today,+v);
-  const o={title,pts:+document.querySelector('[name=q]:checked').value,due,goal:$('q-goal').value||null,done:null,at:Date.now()};
+  const o={title,pts:+document.querySelector('[name=q]:checked').value,due,goal:null,done:null,at:Date.now()};
   $('q-title').value='';$('q-title').focus();
   const id=test?'t'+Date.now():db.collection('short').doc().id;
-  if(await save('short/'+id,r=>r.set(o))){$('q-1').checked=true;$('q-due').value='';$('q-date').value='';$('q-goal').value='';pick()}
+  if(await save('short/'+id,r=>r.set(o))){$('q-1').checked=true;$('q-due').value='';$('q-date').value='';pick()}
   else if(!$('q-title').value)$('q-title').value=title};
 $('d-now').onclick=()=>{view=today;draw()};
 $('undo').onclick=()=>{$('toast').hidden=true;undoFn?.()};
