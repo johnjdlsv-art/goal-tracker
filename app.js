@@ -4,7 +4,8 @@
    goals/<id>      name, order, tasks [{id,name,pts,per week,hidden,daily: at most once a day}] and a mode:
                    "pieces"  sessions earn XP, finished pieces move the subgoal's bar
                    "weight"  days in a row with the daily food targets (macros) met, and weight as a trend
-                   "streak"  finishing every session in a week grows a weekly streak
+                   "streak"  finishing every session in a week grows a weekly streak. With streak:"daily" each day with
+                             a session counts instead, and the days the week leaves free don't break it
                    A "streak" goal may have a plan: days, 7 workout names from Sunday ("" is rest), and
                    workouts {name:[{id: a lifts id, sets}]}; only the day's workout name shows
                    "sleep"   nights in a row asleep on time (bed), and hours against a target
@@ -112,6 +113,15 @@ function streak(g,b){
     out.push({m,n,of,done,run})}
   return{run,weeks:out};
 }
+// A "streak" goal with streak:"daily": every day with a session adds 1. The days its week leaves free (7 minus the
+// sessions a week) neither add nor break. One more missed day in that week (Monday to Sunday) ends the run. Today is never missed yet.
+function dayStreak(g){
+  const did=new Set(tasks(g).flatMap(t=>logged(g,t).map(x=>x.date)).filter(d=>d<=today)),free=Math.max(0,7-sum(tasks(g).map(t=>num(t.per)))),days=[];let n=0,off=0;
+  for(let d=[...did].sort()[0];d&&d<=today;d=plus(d,1)){
+    if(d===monday(d))off=0;
+    if(did.has(d))days.push({d,n:++n});else if(n&&d<today&&++off>free)n=off=0}
+  return{now:n,days};
+}
 // Everything done, with bonuses for completed subgoals.
 function events(){
   const ev=earned(),bonus=goals().flatMap(g=>fill(g).filter(x=>x.done).map(x=>({date:x.done,goal:g.id,pts:num(x.pts),label:'Completed: '+x.title,kind:'bonus'})));
@@ -204,7 +214,7 @@ function stages(){
 // The run in progress and the longest one before it. It is a new best once it is longer than an earlier run
 // (of 2 days or 1 week, at least); a first run has nothing to beat.
 function record(g,c=checks(g)[0]){
-  const w=g.mode==='streak',s=w?streak(g,block()):null,all=w?s.weeks.map(x=>x.run):runs(g,c).days.map(x=>x.n),now=w?s.run:runs(g,c).now;
+  const w=g.mode==='streak'&&g.streak!=='daily',s=w?streak(g,block()):g.mode==='streak'?dayStreak(g):runs(g,c),all=w?s.weeks.map(x=>x.run):s.days.map(x=>x.n),now=w?s.run:s.now;
   const was=Math.max(0,...all.slice(0,Math.max(0,all.length-now-(w&&!s.weeks.at(-1)?.done?1:0))));
   return{now,was,unit:w?'week':'day',fresh:now>was&&was>=(w?1:2)};
 }
@@ -212,7 +222,7 @@ function record(g,c=checks(g)[0]){
 const habit=g=>g.mode!=='pieces';
 function run(g,c){const r=record(g,c);return{...r,k:Math.min(1,r.now/(r.unit==='week'?8:30))}}
 const glow=r=>`<b class="run ${r.now?'':'none'}" style="--k:${r.k.toFixed(2)}">${r.now}</b>`;
-// How far this week is, for a weekly streak.
+// How far this week is, for a "streak" goal.
 function thisWeek(g,b){
   const w=streak(g,b).weeks.at(-1);
   return `${w?.n||0} of ${sum(tasks(g).map(t=>num(t.per)))} this week`;

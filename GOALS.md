@@ -30,6 +30,7 @@ Each card is one goal with its own sessions and subgoals. Adding or changing one
 | `id` | A short name that never changes. It ties the goal to its history |
 | `name` | The title on the page. Change it any time with **edit** beside the goal |
 | `mode` | `pieces`: a project with subgoals to tick off. `streak`: a habit, with a weekly streak and no points. It can't change later |
+| `streak` | Optional, for `streak` goals. `"daily"` counts days instead of weeks: each day with a session adds 1. With 6 sessions a week, one day off a week (Monday to Sunday) neither adds nor breaks it, and a second one ends it |
 | `tasks` | The sessions to log. `pts` is the points for each (only used by `pieces` goals), `per` is how many times a week. Add `"daily": true` for at most once a day |
 | `subgoals` | For `pieces` goals. Each needs an `id` that no other goal uses, a `title` and a `due` date |
 | `order` | Optional. The goal's place on the page. New goals go last |
