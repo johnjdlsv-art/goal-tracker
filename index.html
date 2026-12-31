@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-title" content="Goals">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;1,400&display=swap">
-<link rel="stylesheet" href="style.css?v=8">
+<link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
 <main>
@@ -43,6 +43,7 @@
 </div>
 <div class="hd day" hidden><h2 id="h-day"></h2><button id="d-now" class="plain">Back to today</button></div>
 <div class="grid" id="board"></div>
+<button id="link" class="plain" hidden>Connect iPhone</button>
 </main>
 <input type="file" id="csv" accept=".csv,text/csv,text/comma-separated-values" aria-label="Strong CSV" hidden>
 <div id="moment" role="status" hidden></div>
@@ -59,7 +60,9 @@
 <label class="f" data-for="t-weight">Fat, g <input type="number" id="e-fat" min="1" step="1"></label>
 <label class="f" data-for="short pieces">Due <input type="date" id="e-due"></label>
 <div class="end"><button type="button" class="plain" id="e-del" data-for="short">Delete</button><button type="button" id="e-no">Cancel</button><button class="main">Save</button></div></form></dialog>
+<dialog id="ph" aria-labelledby="h-ph"><h2 id="h-ph">Connect iPhone</h2><div id="ph-body"></div></dialog>
 <script src="supabase.js"></script>
-<script src="app.js?v=9"></script>
+<script src="imports.js?v=1"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>

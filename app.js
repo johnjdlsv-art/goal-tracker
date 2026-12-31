@@ -18,7 +18,7 @@
    food/<date>     kcal, protein, carbs, fat (AI glasses)
    weight/<date>   kg, typed on the page or from a device
    sleep/<date>    hours of deep, core, rem and awake, and start, the time asleep as "HH:MM" (Apple Watch);
-                   the date is the morning you woke up
+                   the date is the morning you woke up. by, from, to and tz are kept by the import (imports.js)
    short/<id>      short-term goals, which belong to no other goal
    Points are never stored: events() works them out from the above. */
 const $=i=>document.getElementById(i);
@@ -292,7 +292,7 @@ function quick(){
 $('log').onclick=()=>{logging=!logging;view=today;try{localStorage.setItem('quicklog',logging?'1':'0')}catch{}draw();scrollTo(0,0)};
 function draw(){
   const b=block(),s=src(),ready=b&&KINDS.every(k=>s[k]);
-  $('test').hidden=!test;$('try').hidden=!!test||!ready;$('log').hidden=!ready;$('log').textContent=logging?'Full page':'Quick log';$('log').setAttribute('aria-pressed',logging);document.body.classList.toggle('log',!!ready&&logging);$('quick').hidden=!ready||!logging;
+  $('test').hidden=!test;$('try').hidden=!!test||!ready;$('link').hidden=!!test||!ready;$('log').hidden=!ready;$('log').textContent=logging?'Full page':'Quick log';$('log').setAttribute('aria-pressed',logging);document.body.classList.toggle('log',!!ready&&logging);$('quick').hidden=!ready||!logging;
   const open=list('short').filter(x=>!x.done).sort(byDue),done=list('short').filter(x=>x.done).sort((p,q)=>p.done<q.done?1:p.done>q.done?-1:num(q.at)-num(p.at));
   put($('short'),open.map(item).join(''));
   $('short-done').hidden=!done.length;$('short-done').firstElementChild.textContent=`Done (${done.length})`;put($('short-done').lastElementChild,done.map(item).join(''));
@@ -439,50 +439,13 @@ $('d-now').onclick=()=>{view=today;draw()};
 $('undo').onclick=()=>{$('toast').hidden=true;undoFn?.()};
 setInterval(()=>{const k=key(new Date());if(!test&&k!==today){if(view===today)view=k;today=k;draw()}else tick()},1000);
 
-/* ---- Strong export: puts its workouts in lifts/<id>, and checks off each workout day since tracking began ----
-   Only exercises done in the last 3 workouts of a type (Push, Pull, Abs) get a graph. The others keep their
-   history but are hidden, and come back once they are in one of the last 3 again. */
-function rows(text){ // CSV or semicolon file to arrays of cells, quotes respected
-  text=text.replace(/^\uFEFF/,'');const head=text.slice(0,text.indexOf('\n')),sep=head.split(';').length>head.split(',').length?';':',',out=[[]];let c='',q=false;
-  for(let i=0;i<text.length;i++){const x=text[i];
-    if(q){if(x!=='"')c+=x;else if(text[i+1]==='"'){c+='"';i++}else q=false}
-    else if(x==='"')q=true;else if(x===sep){out.at(-1).push(c);c=''}
-    else if(x==='\n'){out.at(-1).push(c);c='';out.push([])}else if(x!=='\r')c+=x}
-  out.at(-1).push(c);return out.filter(r=>r.length>1);
-}
-function readStrong(text){
-  const[h,...body]=rows(text),at=n=>h.findIndex(x=>x.trim().toLowerCase().startsWith(n)),D=at('date'),W=at('workout name'),E=at('exercise name'),O=at('set order'),K=at('weight'),R=at('reps');
-  if([D,W,E,O,K,R].some(i=>i<0))return null;
-  const kg=/kg/i.test(h[K]),ex={},days=new Set(),latest={};
-  for(const r of body){const d=(r[D]||'').slice(0,10);if(!/^\d{4}-\d\d-\d\d$/.test(d)||!/^\d+$/.test(r[O]||''))continue;days.add(d);
-    const name=r[E].trim(),x=ex[name]??={sets:{},groups:{}},g=r[W].replace(/\(.*?\)/g,'').trim()||'Other',auto=/workout/i.test(g);x.groups[g]=(x.groups[g]||0)+(auto?.001:1);
-    // "Abs " and "Abs (Triceps)" are both Abs. "Evening Workout" is only the name Strong gives an unnamed one.
-    if(!auto)((latest[g]??={})[r[D]]??=new Set).add(name);
-    (x.sets[d]??=[]).push([num(r[K])*(kg?2.20462:1),num(r[R])])}
-  return days.size?{days,ex,latest}:null;
-}
-const GRAPHS=3; // how many of a type's last workouts count
+/* ---- Strong export: imports.js reads it, here for a file picked on the page and on Supabase for one sent from the phone ---- */
 async function importStrong(file,goal){
-  let f=null;try{f=readStrong(await file.text())}catch{}
+  let f=null;try{f=Imports.readStrong(await file.text())}catch{}
   if(!f){say("That file doesn't look like a Strong export. Nothing was changed.");return}
-  const mine=list('lifts').filter(x=>x.goal===goal),had=new Set(mine.flatMap(x=>x.log.map(l=>l.d))),jobs=[],r1=n=>Math.round(n*10)/10;
-  const ds=[...f.days].sort(),first=ds[0],last=ds.at(-1),newest=[...had].sort().at(-1)||'',same=(a,b)=>a&&b&&Math.abs(a.w-b.w)<=.11&&Math.abs(a.r-b.r)<=.11;
-  const shown=Object.entries(f.latest).map(([g,by])=>{const at=Object.keys(by).sort().slice(-GRAPHS);return{g,at:at.at(-1),names:new Set(at.flatMap(d=>[...by[d]]))}}).sort((a,b)=>a.at<b.at?1:-1),rule=shown.length&&plus(last,1)>=newest; // an older file changes no graphs
-  for(const name of new Set([...Object.keys(f.ex),...mine.map(x=>x.name)])){
-    const x=f.ex[name],old=mine.find(l=>l.name===name),got=Object.entries(x?.sets||{}).map(([d,s])=>({d,w:r1(mean(s.map(q=>q[0]))),r:r1(mean(s.map(q=>q[1])))}));
-    // The file holds every workout in its dates, so it replaces those. Strong dates workouts by the phone's time zone,
-    // and an export from another zone can put the same workout one day off.
-    const end=got.find(l=>l.d===last),keep=(old?.log||[]).filter(l=>!x||l.d<first||l.d>last&&!(l.d===plus(last,1)&&same(l,end)));
-    const log=keep.concat(got).sort((a,b)=>a.d<b.d?-1:1),ins=shown.filter(l=>l.names.has(name)),at=ins.find(l=>l.g===old?.group)||ins[0]; // stays with its type while it can
-    const group=rule&&at?at.g:old?.group||Object.entries(x.groups).sort((a,b)=>b[1]-a[1])[0][0],hidden=rule?!at:!!old?.hidden;
-    if(old&&old.group===group&&!!old.hidden===hidden&&old.log.length===log.length&&log.every((l,i)=>l.d===old.log[i].d&&same(l,old.log[i])))continue;
-    const id=old?.id||name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'exercise';
-    jobs.push(['lifts/'+id,{goal,name,group,log,...(hidden?{hidden:true}:{})}])}
-  const t=tasks(find('goals',goal)||{})[0],done=t?[...f.days].filter(d=>d>=block().start&&d<=today&&!list('ticks').some(x=>x.goal===goal&&x.task===t.id&&x.date===d)):[];
-  for(const d of done)jobs.push([`ticks/${d}~${goal}~${t.id}`,{goal,task:t.id,date:d}]);
-  for(const[p,o]of jobs)if(!await save(p,r=>r.set(o)))return;
-  const fresh=ds.filter(d=>d>newest).length;
-  say(jobs.length?`${fresh?pl(fresh,'new workout')+' added':'Lifts updated'} from Strong${done.length?`, ${done.length} checked off`:''}`:'Your lifts are already up to date');
+  const p=Imports.planStrong(f,{lifts:list('lifts'),ticks:list('ticks'),goal,task:tasks(find('goals',goal)||{})[0]?.id,start:block().start,today});
+  for(const[k,id,o]of p.jobs)if(!await save(k+'/'+id,r=>r.set(o)))return;
+  say(p.say);
 }
 $('csv').onchange=()=>{const f=$('csv').files[0],g=$('csv').dataset.goal;$('csv').value='';if(f)importStrong(f,g)};
 
@@ -613,7 +576,7 @@ async function pull(){
 }
 function session(s){
   const id=s?.user?.id||null;if(id===who&&(id||!$('in').hidden))return;
-  who=id;stamp='';db=null;settled=false;seen=null;lastMine=null;kept='';clearTimeout(keepT);stop();test=null;undoFn=null;$('toast').hidden=true;if($('ed').open)$('ed').close();
+  who=id;stamp='';db=null;settled=false;seen=null;lastMine=null;kept='';clearTimeout(keepT);stop();test=null;undoFn=null;$('toast').hidden=true;if($('ed').open)$('ed').close();if($('ph').open)$('ph').close();if(!id)hold('');
   today=view=key(new Date());for(const k of KINDS)real[k]=null;
   for(const i of['short','heat','board','quick','clock','sum']){$(i).innerHTML='';$(i)._h=null}
   document.body.classList.toggle('away',!id);$('in').hidden=!!id;$('out').hidden=!id;note('');draw();
@@ -625,6 +588,40 @@ $('in').onsubmit=async e=>{e.preventDefault();
   $('in-go').disabled=false;
   if(!error){$('in-pass').value='';return}
   say(error.code==='invalid_credentials'?"That email and password don't match.":error.code==='email_not_confirmed'?'This login still needs its email confirmed.':!error.status||error.status>=500?"The sign-in service can't be reached. Check your connection and try again.":error.status===429?'Too many tries. Wait a minute, then try again.':error.message)};
+
+/* ---- connecting the iPhone: Health Auto Export and Strong send to the "intake" function on Supabase ----
+   The key is made here and only its SHA-256 is saved. It stays in this browser until Done, so switching apps to paste it doesn't lose it. */
+const INTAKE=SITE+'/functions/v1/intake',HELD='phone-key',keys=()=>sb.from('device_keys');
+const held=()=>{try{return localStorage.getItem(HELD)||''}catch{return heldNow}};let heldNow='';
+const hold=k=>{heldNow=k;try{k?localStorage.setItem(HELD,k):localStorage.removeItem(HELD)}catch{}};
+const sha=async t=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t)))].map(b=>b.toString(16).padStart(2,'0')).join('');
+// Opens Health Auto Export with everything filled in: sleep only, as separate pieces, about every hour.
+const setup=k=>'com.HealthExport://automation?'+Object.entries({url:INTAKE,name:'Goal tracker sleep',datatype:'healthMetrics',format:'json',exportversion:'v2',metrics:'Sleep Analysis',aggregatedata:'false',aggregatesleep:'false',period:'none',syncinterval:'hours',syncquantity:'1',notifyonupdate:'false',notifywhenrun:'false',headers:'x-key,'+k,enabled:'true'}).map(([n,v])=>n+'='+encodeURIComponent(v).replace(/%2C/g,',')).join('&');
+let linkT=0;
+async function linked(){
+  const t=++linkT,b=$('ph-body');let row;
+  try{row=answer(await keys().select('hash,sleep_at,strong_at').maybeSingle())}catch{if(t===linkT)b.innerHTML="<p>This can't be reached right now. Try again in a moment.</p>";return}
+  let k=held();if(k&&(!row||await sha(k)!==row.hash)){hold('');k=''}
+  if(t!==linkT)return;
+  const at=(n,v)=>`<p>${n}: ${v?'last arrived '+new Date(v).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'nothing yet'}</p>`;
+  b.innerHTML=(row?`<div class="dim">${at('Sleep',row.sleep_at)}${at('Strong',row.strong_at)}</div>`:'<p>Make a key on your iPhone, so only your phone can send to this page.</p>')
+    +(k?`<h3>Sleep</h3><a class="btn" id="ph-open" href="${esc(setup(k))}">Set up Health Auto Export</a><h3>Strong</h3><p class="dim">Paste these into your shortcut</p><div class="two"><button type="button" data-copy="address">Copy address</button><button type="button" data-copy="key">Copy key</button></div>`
+      :row?'<p class="dim">The key was only shown once. A new one replaces it, so both apps need setting up again.</p>':'')
+    +`<div class="end">${row?'<button type="button" class="plain" id="ph-off">Turn off</button>':''}${k?'':`<button type="button" class="${row?'plain':'main'}" id="ph-make">Make a ${row?'new ':''}key</button>`}<button type="button" class="${k?'main':''}" id="ph-done">${k?'Done':'Close'}</button></div>`;
+}
+$('link').onclick=()=>{$('ph-body').innerHTML='<p class="dim">Loading</p>';$('ph').showModal();linked()};
+$('ph').addEventListener('click',async e=>{
+  const t=e.target.closest('button');if(!t)return;
+  if(t.id==='ph-done'){hold('');$('ph').close();return}
+  if(t.dataset.copy){const was=t.textContent;try{await navigator.clipboard.writeText(t.dataset.copy==='key'?held():INTAKE);t.textContent='Copied'}catch{t.textContent="Couldn't copy"}setTimeout(()=>t.textContent=was,1500);return}
+  if(t.id!=='ph-make'&&t.id!=='ph-off')return;
+  if(t.dataset.sure===undefined&&(t.id==='ph-off'||t.classList.contains('plain'))){t.dataset.sure='';t.textContent=t.id==='ph-off'?'Tap again to turn off':'Tap again to replace';return}
+  t.disabled=true;hold('');
+  try{
+    answer(await keys().delete().eq('owner',who));
+    if(t.id==='ph-make'){const k=[...crypto.getRandomValues(new Uint8Array(20))].map(b=>b.toString(16).padStart(2,'0')).join('');answer(await keys().insert({owner:who,hash:await sha(k)}));hold(k)}
+  }catch(e){console.error(e)}
+  linked()});
 $('out').onclick=()=>sb.auth.signOut({scope:'local'});
 // Another device's entries show up within half a minute, or as soon as you come back to this page.
 setInterval(()=>{if(!document.hidden)pull()},30000);

@@ -85,3 +85,4 @@ h1{font-size:22px}h2{font-size:23px;font-weight:500}#clock b{font-size:clamp(34p
 .fill.lvl{height:4px;margin-bottom:22px}
 #left{margin-top:6px}#left .n{font-variant-numeric:tabular-nums lining-nums}
 .run-out{height:14px;margin-top:8px;background:var(--none);position:relative}.run-out i{position:absolute;right:0;top:0;bottom:0;min-width:2px;background:var(--ink);box-shadow:-2px 0 12px #fffc,-4px 0 30px #fff8}
+#link{margin-top:56px}.log #link{display:none}#ph-body{display:grid;gap:12px;margin-top:12px}#ph h3{margin-top:12px;font-weight:500}.btn,.two button{color:inherit;display:grid;align-items:center;min-height:44px;text-decoration:underline;text-underline-offset:4px}.two{display:flex;gap:28px}

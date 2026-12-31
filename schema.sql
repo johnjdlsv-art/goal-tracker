@@ -114,3 +114,21 @@ begin
     (select data->>'name' from public.entries where owner = me and kind = 'goals' and id = gid), added, changed);
 end $$;
 revoke all on function private.put_goal(jsonb) from public, anon, authenticated;
+
+-- ---- What the iPhone sends (supabase/functions/intake) ----
+-- The key is made in the browser and shown to its owner only. This table holds its SHA-256, which can't be turned back into the key.
+create table public.device_keys (
+  owner uuid primary key default auth.uid() references auth.users (id) on delete cascade,
+  hash text not null unique check (hash ~ '^[0-9a-f]{64}$'),
+  made_at timestamptz not null default now(),
+  sleep_at timestamptz,
+  strong_at timestamptz
+);
+alter table public.device_keys enable row level security;
+revoke all on public.device_keys from anon, authenticated;
+grant select, delete on public.device_keys to authenticated;
+grant insert (owner, hash) on public.device_keys to authenticated;
+grant select, update on public.device_keys to service_role;
+create policy "own key: read" on public.device_keys for select to authenticated using (owner = (select auth.uid()));
+create policy "own key: add" on public.device_keys for insert to authenticated with check (owner = (select auth.uid()));
+create policy "own key: turn off" on public.device_keys for delete to authenticated using (owner = (select auth.uid()));
