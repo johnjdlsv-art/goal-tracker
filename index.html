@@ -4,12 +4,13 @@
 <meta charset="utf-8">
 <title>Goal tracker</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; manifest-src 'self'; connect-src https://sofvjkfppdhkugoderbv.supabase.co; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#0b0b0c">
 <meta name="robots" content="noindex">
 <link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="icon.png"><link rel="manifest" href="manifest.json">
 <meta name="apple-mobile-web-app-title" content="Goals">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital@0;1&display=swap">
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;1,400&display=swap">
+<link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
 <main>
@@ -47,7 +48,7 @@
 <div id="toast" role="status" hidden><span></span><button id="undo">Undo</button></div>
 <dialog id="ed" aria-labelledby="h-ed"><h2 id="h-ed">Edit goal</h2><form id="e-form">
 <label class="f" data-for="short pieces t-pieces t-streak t-weight t-sleep">Name <input id="e-title" maxlength="200"></label>
-<label class="f" data-for="short">Size <select id="e-pts"><option value="1">Small, 1 point</option><option value="3">Medium, 3 points</option><option value="5">Hard, 5 points</option></select></label>
+<label class="f" data-for="short">Size <select id="e-pts"><option value="1">Small</option><option value="3">Medium</option><option value="5">Hard</option></select></label>
 <label class="f" data-for="pieces">Pieces, one per line <textarea id="e-list" rows="7"></textarea></label>
 <label class="f" data-for="t-sleep">Hours asleep <input type="number" id="e-target" min="1" max="14" step="0.25"></label>
 <label class="f" data-for="t-sleep">Asleep by <input type="time" id="e-bed"></label>
@@ -58,6 +59,6 @@
 <label class="f" data-for="short pieces">Due <input type="date" id="e-due"></label>
 <div class="end"><button type="button" class="plain" id="e-del" data-for="short">Delete</button><button type="button" id="e-no">Cancel</button><button class="main">Save</button></div></form></dialog>
 <script src="supabase.js"></script>
-<script src="app.js?v=4"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>
