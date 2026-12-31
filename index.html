@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-title" content="Goals">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;1,400&display=swap">
-<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
 <main>
@@ -26,6 +26,7 @@
 <div class="hd"><h1 id="head">loading your goals</h1><div class="tools"><button id="log" class="plain" aria-pressed="false" hidden>Quick log</button><button id="try" class="plain" hidden>Demo</button><button id="out" class="plain" hidden>Sign out</button></div></div>
 <p class="dim" id="sum"></p>
 <p id="clock" role="timer" hidden></p>
+<div id="left" hidden></div>
 <div id="quick" hidden></div>
 <div class="grid">
 <section aria-labelledby="h-short"><h2 id="h-short">Short-term goals</h2>
@@ -59,6 +60,6 @@
 <label class="f" data-for="short pieces">Due <input type="date" id="e-due"></label>
 <div class="end"><button type="button" class="plain" id="e-del" data-for="short">Delete</button><button type="button" id="e-no">Cancel</button><button class="main">Save</button></div></form></dialog>
 <script src="supabase.js"></script>
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>

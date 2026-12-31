@@ -265,7 +265,7 @@ function goalCard(g,b,ev){
   if(checks(g).length>1)top=`<div class="top bare"><div><h2>${esc(g.name)}</h2></div>${edit}</div>`;
   else if(habit(g)){const n=run(g),u=n.unit+(n.now===1?'':'s');
     top=`<div class="top">${glow(n)}<div><h2>${esc(g.name)}</h2><p class="dim">${n.now?`${u} in a row`:'No streak yet'}${g.mode==='streak'?`, ${thisWeek(g,b)}`:''}${n.fresh?' <mark>New best</mark>':''}</p></div>${edit}</div>`}
-  else top=`<div class="top"><div><h2>${esc(g.name)}</h2><p class="dim">Level ${x.l}, ${x.xp}/${x.need} XP</p></div>${edit}</div>`;
+  else top=`<div class="top bare"><div><h2>${esc(g.name)}</h2></div>${edit}</div><div class="hd"><span>Level ${x.l}</span><span class="dim">${x.xp}/${x.need} XP</span></div><div class="fill lvl" role="progressbar" aria-label="Progress to level ${x.l+1}" aria-valuemin="0" aria-valuemax="${x.need}" aria-valuenow="${x.xp}"><i style="width:${x.xp/x.need*100}%"></i></div>`;
   return`<section class="goal ${wide?'wide':''}" data-goal="${esc(g.id)}">${top}${c}</section>`;
 }
 function heat(q,ev){
@@ -311,11 +311,14 @@ function draw(){
 }
 // Time left until midnight after the quarter's last day. The demo counts from its own date at the real time of day.
 function tick(){
-  if(!block()){$('clock').hidden=true;return}
+  if(!block()){$('clock').hidden=$('left').hidden=true;return}
   const q=thisQuarter();
   const t=new Date(),n=gap(today,q.end),s=86399-(t.getHours()*3600+t.getMinutes()*60+t.getSeconds()),two=x=>String(Math.floor(x)).padStart(2,'0');
   const parts=[[String(n),n===1?'day':'days'],[two(s/3600),'hr'],[two(s/60%60),'min'],[two(s%60),'sec']];
-  $('clock').hidden=false;put($('clock'),parts.map(([v,u])=>`<span><b>${v}</b> ${u}</span>`).join('')+`<span class="dim end">Until ${q.name} ends, ${fmt(q.end)}</span>`);
+  $('clock').hidden=false;put($('clock'),parts.map(([v,u])=>`<span><b>${v}</b> ${u}</span>`).join(''));
+  // The quarter, one cell a week: what is gone goes dark from the left, what is left stays lit and shrinks. Full until the quarter starts.
+  const days=gap(q.start,q.end)+1,part=Math.min(100,(n*86400+s+1)/days/864),cuts=[];for(let d=plus(q.from,7);d<=q.end;d=plus(d,7))if(d>q.start)cuts.push(gap(q.start,d)/days*100);
+  $('left').hidden=false;put($('left'),`<div class="hd"><span class="dim end">Until ${q.name} ends, ${fmt(q.end)}</span><span class="n">${part===100?'100':part.toFixed(5)}% left</span></div><div class="run-out" role="img" aria-label="${Math.round(part)}% of ${q.name} is left"><i style="width:${part}%"></i>${cuts.map(c=>`<u style="left:${c}%"></u>`).join('')}</div>`);
 }
 /* ---- a level-up or a new best turns the whole screen over for a moment ---- */
 // seen holds each goal's level and record at the last draw of the same data, so only a change made while watching counts.
