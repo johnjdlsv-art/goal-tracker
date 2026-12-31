@@ -84,4 +84,4 @@ h1{font-size:22px}h2{font-size:23px;font-weight:500}#clock b{font-size:clamp(34p
 .weigh{margin-bottom:22px}.weigh label{font-size:16px;color:var(--dim)}.weigh input{font-size:20px;color:var(--ink)}#quick .weigh{padding-top:14px}#quick .weigh .main{min-height:44px;min-width:44px}
 .fill.lvl{height:4px;margin-bottom:22px}
 #left{margin-top:6px}#left .n{font-variant-numeric:tabular-nums lining-nums}
-.run-out{height:14px;margin-top:8px;background:var(--none);position:relative}.run-out i{position:absolute;right:0;top:0;bottom:0;min-width:2px;background:var(--ink);box-shadow:-2px 0 12px #fffc,-4px 0 30px #fff8}.run-out u{position:absolute;top:0;bottom:0;width:3px;margin-left:-1.5px;background:var(--bg)}
+.run-out{height:14px;margin-top:8px;background:var(--none);position:relative}.run-out i{position:absolute;right:0;top:0;bottom:0;min-width:2px;background:var(--ink);box-shadow:-2px 0 12px #fffc,-4px 0 30px #fff8}

@@ -316,9 +316,9 @@ function tick(){
   const t=new Date(),n=gap(today,q.end),s=86399-(t.getHours()*3600+t.getMinutes()*60+t.getSeconds()),two=x=>String(Math.floor(x)).padStart(2,'0');
   const parts=[[String(n),n===1?'day':'days'],[two(s/3600),'hr'],[two(s/60%60),'min'],[two(s%60),'sec']];
   $('clock').hidden=false;put($('clock'),parts.map(([v,u])=>`<span><b>${v}</b> ${u}</span>`).join(''));
-  // The quarter, one cell a week: what is gone goes dark from the left, what is left stays lit and shrinks. Full until the quarter starts.
-  const days=gap(q.start,q.end)+1,part=Math.min(100,(n*86400+s+1)/days/864),cuts=[];for(let d=plus(q.from,7);d<=q.end;d=plus(d,7))if(d>q.start)cuts.push(gap(q.start,d)/days*100);
-  $('left').hidden=false;put($('left'),`<div class="hd"><span class="dim end">Until ${q.name} ends, ${fmt(q.end)}</span><span class="n">${part===100?'100':part.toFixed(5)}% left</span></div><div class="run-out" role="img" aria-label="${Math.round(part)}% of ${q.name} is left"><i style="width:${part}%"></i>${cuts.map(c=>`<u style="left:${c}%"></u>`).join('')}</div>`);
+  // The quarter as one bar: what is gone goes dark from the left, what is left stays lit and shrinks. Full until the quarter starts.
+  const days=gap(q.start,q.end)+1,part=Math.min(100,(n*86400+s+1)/days/864);
+  $('left').hidden=false;put($('left'),`<div class="hd"><span class="dim end">Until ${q.name} ends, ${fmt(q.end)}</span><span class="n">${part===100?'100':part.toFixed(5)}% left</span></div><div class="run-out" role="img" aria-label="${Math.round(part)}% of ${q.name} is left"><i style="width:${part}%"></i></div>`);
 }
 /* ---- a level-up or a new best turns the whole screen over for a moment ---- */
 // seen holds each goal's level and record at the last draw of the same data, so only a change made while watching counts.
